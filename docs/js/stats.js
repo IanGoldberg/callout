@@ -2,12 +2,14 @@
 import { norm } from './library.js';
 
 export const same = (a, b) => norm(a) === norm(b);
+/** The sets that count. Warm-ups are kept in the log but never become records, progress or suggestions. */
+export const working = sets => sets.filter(x => !x.warm);
 export const e1rm = (w, r) => r <= 0 || w <= 0 ? 0 : r === 1 ? w : w * (1 + Math.min(r, 15) / 30);
 
 /** Sessions containing this exercise, newest first: [{ start, sets }] */
 export function historyOf(sessions, name) {
   const key = norm(name);
-  return sessions.map(s => ({ id: s.id, start: s.start, sets: s.sets.filter(x => norm(x.name) === key) }))
+  return sessions.map(s => ({ id: s.id, start: s.start, sets: s.sets.filter(x => !x.warm && norm(x.name) === key) }))
     .filter(s => s.sets.length).sort((a, b) => b.start - a.start);
 }
 export const lastTime = (sessions, name) => historyOf(sessions, name)[0] || null;
@@ -53,7 +55,7 @@ export function suggest(sessions, step, inc = 5) {
   return { weight: max, why: 'same' };
 }
 
-export const volume = sets => sets.reduce((v, s) => v + (s.kind === 'time' ? 0 : (s.weight || 0) * (s.reps || 0) * (s.load === 'pair' ? 2 : 1) * (s.perSide ? 2 : 1)), 0);
+export const volume = sets => working(sets).reduce((v, s) => v + (s.kind === 'time' ? 0 : (s.weight || 0) * (s.reps || 0) * (s.load === 'pair' ? 2 : 1) * (s.perSide ? 2 : 1)), 0);
 
 /** Points for the progress chart, oldest first. */
 export function progress(sessions, name) {
@@ -71,7 +73,7 @@ export function progress(sessions, name) {
 
 export function exerciseList(sessions) {
   const m = new Map();
-  for (const s of [...sessions].sort((a, b) => a.start - b.start)) for (const x of s.sets) {
+  for (const s of [...sessions].sort((a, b) => a.start - b.start)) for (const x of working(s.sets)) {
     const k = norm(x.name), e = m.get(k) || { name: x.name, sessions: new Set(), last: 0 };
     e.sessions.add(s.id); e.last = s.start; e.name = x.name; m.set(k, e);
   }
@@ -81,6 +83,6 @@ export function exerciseList(sessions) {
 const day = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d; };
 export function week(sessions, now = Date.now()) {
   const d = day(now), mon = (d.getDay() + 6) % 7; d.setDate(d.getDate() - mon);
-  const done = new Set(sessions.map(s => day(s.start).getTime()));
-  return Array.from({ length: 7 }, (_, i) => { const x = new Date(d); x.setDate(d.getDate() + i); return { t: x.getTime(), done: done.has(x.getTime()), today: x.getTime() === day(now).getTime(), label: 'MTWTFSS'[i] }; });
+  const done = new Map(sessions.map(s => [day(s.start).getTime(), s]));
+  return Array.from({ length: 7 }, (_, i) => { const x = new Date(d); x.setDate(d.getDate() + i); return { t: x.getTime(), done: done.get(x.getTime()) || null, today: x.getTime() === day(now).getTime(), label: 'MTWTFSS'[i] }; });
 }

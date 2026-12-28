@@ -98,3 +98,17 @@ test('set numbers, and fixing an older set', async () => {
   const [a, b] = r.s.s.logs; assert.deepEqual([r.s.setNumber(a), r.s.setNumber(b)], [{ n: 1, of: 3 }, { n: 2, of: 3 }]);
   r.s.editLog(b, { weight: 45 }); r.s.editLog(a, { weight: 35 }); assert.equal(r.s.step.weight, 45); r.s.addSet(); assert.equal(r.s.setNumber(a).of, 4);
 });
+test('warm-ups by voice: announced, not asked about, no effect on the working weight', async () => {
+  const r = rig('Goblet squat 2x10 @ 50, rest 30s\nWarm-up 10 @ 20, 6 @ 35', { answers: ['fifty for ten', 'fifty for nine'] }); r.s.begin(); await r.run(done(r));
+  const t = lines(r).join(' | '); assert.match(t, /Goblet squat\. 2 warm-up sets 20 pounds for 10/); assert.match(t, /Rest\. Warm-up set 2\. 35 pounds for 6/); assert.match(t, /Now your working sets\. Goblet squat\. 2 sets/); assert.match(t, /You finished 2 sets/);
+  assert.equal(lines(r).filter(x => x === 'Weight and reps?').length, 2); assert.deepEqual(r.s.result().sets.map(x => [x.weight, x.reps, !!x.warm]), [[20, 10, true], [35, 6, true], [50, 10, false], [50, 9, false]]);
+});
+test('warm-ups: blank weight, rest, set numbers, swap', async () => {
+  const r = rig('Goblet squat 2x10 @ 50, rest 60s\nWarm-up 10, 8\nPush-up 2x10', { settings: { logging: 'tap' } }); assert.deepEqual(r.s.s.steps.slice(0, 2).map(x => x.weight), [25, 30]);
+  r.s.begin(); await r.run(() => r.s.phase === 'work'); r.s.endWork(true); assert.deepEqual(r.s.setNumber(r.s.lastLog()), { n: 1, of: 2 }); r.s.setRest('0.0', 20, true); assert.deepEqual(r.s.s.steps.map(x => x.rest).slice(0, 4), [20, 20, 60, 60]);
+  r.s.editLog(r.s.lastLog(), { weight: 15 }); assert.equal(r.s.s.steps[1].weight, 30); r.s.addSet(); assert.equal(r.s.s.steps.filter(x => x.key === '0.0' && !x.warm).length, 3); r.s.swap({ name: 'Hip thrust', kind: 'reps', load: 'one' }); assert.ok(!r.s.step.warm);
+});
+test('a note is read out once, when the exercise comes up', async () => {
+  const r = rig('Goblet squat 2x10 @ 50, rest 30s\nWarm-up 10 @ 20', { settings: { logging: 'tap' } }), said = []; r.s.noteFor = n => n === 'Goblet squat' ? 'Heels on the plate' : ''; r.s.io.say = async p => { said.push(p.flat(3).join(' ')); return true; };
+  r.s.begin(); for (let i = 0; i < 3; i++) { await r.run(() => r.s.phase === 'work'); r.s.endWork(true); } assert.equal(said.join(' ').match(/Your note\. Heels on the plate/g).length, 1);
+});

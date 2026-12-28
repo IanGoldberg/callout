@@ -1,8 +1,9 @@
 // Making and changing workouts.
-import { html, useState, useEffect, useRef, Icon, IconBtn, Stepper, Seg, Sheet, Toggle, toast, go } from './ui.js';
-import { newItem, newBlock, describe, switchRest, blockLabel, uid, parseWorkoutText, fmtSecs, loadOf, expand, withRest, withAllRest } from './model.js';
+import { html, useState, useEffect, useRef, Icon, IconBtn, Stepper, Seg, Sheet, Toggle, NoteField, toast, go } from './ui.js';
+import { newItem, newBlock, describe, switchRest, warmRest, describeWarm, blockLabel, uid, parseWorkoutText, fmtSecs, loadOf, expand, withRest, withAllRest } from './model.js';
 import { searchExercises, findExercise, EQUIP_LABEL, MUSCLES } from './library.js';
-import { db, putWorkout } from './store.js';
+import { db, putWorkout, noteFor, setNote } from './store.js';
+import { COLOR_NAMES, lookOf, Glyph } from './look.js';
 import { codeIn, decode } from './share.js';
 
 export function Picker({ title = 'Add exercise', onPick, onClose }) {
@@ -32,6 +33,21 @@ export const ALL_REST = { title: 'Use it for every exercise', sub: 'The same res
 export const restLabel = (b, i) => b.items.length === 1 ? 'Rest between sets' : i < b.items.length - 1 ? `Rest before ${b.items[i + 1].name}` : 'Rest between rounds';
 export const RestRow = ({ label, name, secs, onClick }) => html`<button class="restrow" aria-label=${`${label} ${fmtSecs(secs)}, ${name}. Change`} onClick=${onClick}><${Icon} n="clock" /><span>${label}</span>${' '}<b class="num">${fmtSecs(secs)}</b><${Icon} n="edit" /></button>`;
 
+export const ExerciseNote = ({ name }) => html`<${NoteField} key=${name} label="Your note (optional)" placeholder="Like “bench on notch 3”" value=${noteFor(name)} onSave=${t => setNote(name, t)} />`;
+
+/** Lighter sets before the real ones, each with its own weight and reps */
+function WarmUps({ block, item, put }) {
+  const warm = item.warm || [], time = item.kind === 'time', load = loadOf(item), inc = db.settings.inc;
+  const change = (i, p) => put({ warm: warm.map((x, j) => j === i ? { ...x, ...p } : x) });
+  const add = () => { const k = warm.length, part = Math.min(.8, .5 + .15 * k); put({ warm: [...warm, { weight: item.weight ? Math.max(inc, Math.floor(item.weight * part / inc) * inc) : 0, target: time ? 15 : Math.max(3, 10 - 3 * k) }] }); };
+  return html`<section class="sec"><h3>Warm-up sets</h3>${!warm.length && html`<p class="soft">Lighter sets before the real ones. They don't count toward records or progress.</p>`}
+    ${warm.map((x, i) => html`<div class="warm" role="group" aria-label=${`Warm-up ${i + 1}`}><div class="wh"><b>Warm-up ${i + 1}</b><${IconBtn} n="trash" label=${`Remove warm-up ${i + 1}`} onClick=${() => { const left = warm.filter((_, j) => j !== i); put(left.length ? { warm: left } : { warm: undefined, warmRest: undefined }); }} /></div>
+      <div class=${load === 'bw' ? '' : 'two'}>${load !== 'bw' && html`<${Stepper} label=${load === 'pair' ? 'Pounds, each hand' : 'Pounds'} name=${`warm-up ${i + 1} pounds`} decimal step=${inc} value=${x.weight} onChange=${weight => change(i, { weight })} />`}<${Stepper} label=${time ? 'Seconds' : 'Reps'} name=${`warm-up ${i + 1} ${time ? 'seconds' : 'reps'}`} step=${time ? 5 : 1} min=${1} max=${time ? 3600 : 300} value=${x.target} onChange=${target => change(i, { target })} /></div></div>`)}
+    ${load !== 'bw' && warm.some(x => !x.weight) ? html`<p class="soft">Leave a warm-up at 0 pounds and the app picks a light weight for you.</p>` : null}
+    ${warm.length ? html`<${Stepper} label="Rest after a warm-up, seconds" name="warm-up rest seconds" step=${5} min=${0} max=${900} value=${warmRest(block, item)} onChange=${v => put({ warmRest: v })} />` : null}
+    ${warm.length < 5 && html`<button class="btn" onClick=${add}><${Icon} n="plus" />Add warm-up set</button>`}</section>`;
+}
+
 function ItemSheet({ block, at, item, onChange, onBlock, onRemove, onClose }) {
   const [swap, setSwap] = useState(false);
   const list = Array.isArray(item.target), load = loadOf(item), time = item.kind === 'time';
@@ -47,6 +63,8 @@ function ItemSheet({ block, at, item, onChange, onBlock, onRemove, onClose }) {
     ${load !== 'bw' || item.weight ? html`<${Stepper} label=${load === 'pair' ? 'Starting pounds, each hand (0 = decide later)' : 'Starting pounds (0 = decide later)'} name="starting pounds" decimal step=${db.settings.inc} value=${item.weight || 0} onChange=${w => put({ weight: w || undefined })} />` : null}
     <${Stepper} label=${`${restLabel(block, at)}, seconds`} name="rest seconds" value=${at < block.items.length - 1 ? switchRest(block, item) : block.rest} step=${5} min=${0} max=${900} onChange=${rest => at < block.items.length - 1 ? put({ rest }) : onBlock({ rest })} />
     <div class="list"><${Toggle} title="Each side" sub="Done once per arm or leg" on=${item.perSide} onChange=${v => put({ perSide: v || undefined })} /></div>
+    <${WarmUps} block=${block} item=${item} put=${put} />
+    <${ExerciseNote} name=${item.name} />
     <button class="btn" onClick=${() => setSwap(true)}>Change exercise</button>
     <button class="btn plain bad" onClick=${() => { onRemove(); onClose(); }}>Remove</button></${Sheet}>`;
 }
@@ -57,11 +75,13 @@ export function Editor({ initial, isNew, onDone, onCancel, todayOk }) {
   const blocks = fn => setW(x => ({ ...x, blocks: fn(structuredClone(x.blocks)).filter(b => b.items.length) }));
   const add = it => { if (pick === 'new') blocks(b => [...b, newBlock(it, it.kind === 'time' ? { rest: 45 } : {})]); else blocks(b => { b[pick].items.push(it); return b; }); setPick(null); };
   const done = today => { if (!w.blocks.length) return toast('Add an exercise first'); onDone({ ...w, name: w.name.trim() || 'My workout' }, today); };
+  const look = isNew && w.color === undefined ? { ...lookOf(w), color: null } : lookOf(w);
   const o = open && w.blocks[open[0]]?.items[open[1]];
   return html`<main class="page sub act"><div class="bar"><${IconBtn} n="x" label="Cancel" onClick=${() => dirty ? setLeave(true) : onCancel()} /><h1 style="font:600 18px/1 Barlow,sans-serif">${isNew ? 'New workout' : 'Edit workout'}</h1><span style="width:48px"></span></div>
     <label class="field">Name<input class="text" value=${w.name} maxlength="60" placeholder="My workout" onInput=${e => setW({ ...w, name: e.target.value })} /></label>
+    <div class="field"><span>Color</span><div class="colors" role="group" aria-label="Color">${COLOR_NAMES.map((n, i) => html`<button type="button" class=${`c${i}`} aria-label=${n} aria-pressed=${look.color === i} onClick=${() => setW({ ...w, color: i })}>${look.color === i && html`<${Glyph} n=${look.icon} />`}</button>`)}</div></div>
     ${w.blocks.map((b, i) => html`<section class="block">${b.items.length > 1 && html`<div class="tag"><span>${blockLabel(b)}</span><span>${b.rounds} rounds</span></div>`}
-      ${b.items.map((it, j) => html`<button class="row" onClick=${() => setOpen([i, j])}><span class="t"><b>${it.name}</b><span class="s num">${describe(it, b.items.length > 1 ? 0 : b.rounds)}</span></span><${Icon} n="right" /></button>
+      ${b.items.map((it, j) => html`<button class="row" onClick=${() => setOpen([i, j])}><span class="t"><b>${it.name}</b><span class="s num">${describe(it, b.items.length > 1 ? 0 : b.rounds)}</span>${it.warm && html`<span class="s num">Warm-up: ${describeWarm(it)}</span>`}</span><${Icon} n="right" /></button>
         <${RestRow} label=${restLabel(b, j)} name=${it.name} secs=${j < b.items.length - 1 ? switchRest(b, it) : b.rest} onClick=${() => setRest([i, j])} />`)}
       <div class="foot"><button aria-label=${`Move ${b.items[0].name} up`} disabled=${!i} onClick=${() => blocks(x => { [x[i - 1], x[i]] = [x[i], x[i - 1]]; return x; })}><${Icon} n="up" /></button><button aria-label=${`Move ${b.items[0].name} down`} disabled=${i === w.blocks.length - 1} onClick=${() => blocks(x => { [x[i + 1], x[i]] = [x[i], x[i + 1]]; return x; })}><${Icon} n="down" /></button>
         ${b.items.length > 1 ? html`<button onClick=${() => blocks(x => { x.splice(i, 1, ...b.items.map(({ rest, ...it }) => ({ rounds: b.rounds, rest: rest ?? b.rest, items: [it] }))); return x; })}>Split apart</button>` : null}<button onClick=${() => setPick(i)}>${b.items.length > 1 ? 'Add' : 'Make superset'}</button></div></section>`)}
@@ -69,7 +89,7 @@ export function Editor({ initial, isNew, onDone, onCancel, todayOk }) {
     <div class="dock">${todayOk ? html`<div class="two"><button class="btn" onClick=${() => done(true)}>Just for today</button><button class="btn go" onClick=${() => done(false)}>Save</button></div>` : html`<button class="btn go xl" onClick=${() => done(false)}>Save workout</button>`}</div></main>
     ${pick !== null && html`<${Picker} title=${pick === 'new' ? 'Add exercise' : 'Pair with'} onClose=${() => setPick(null)} onPick=${add} />`}
     ${o && html`<${ItemSheet} block=${w.blocks[open[0]]} at=${open[1]} item=${o} onClose=${() => setOpen(null)} onChange=${n => blocks(b => { b[open[0]].items[open[1]] = n; return b; })} onBlock=${p => blocks(b => { Object.assign(b[open[0]], p); return b; })} onRemove=${() => blocks(b => { b[open[0]].items.splice(open[1], 1); return b; })} />`}
-    ${rest && html`<${RestSheet} title=${w.blocks[rest[0]].items[rest[1]].name} value=${expand(w).find(s => s.key === rest.join('.')).rest} option=${ALL_REST} onClose=${() => setRest(null)} onSave=${(v, all) => setW(x => all ? withAllRest(x, v) : withRest(x, rest.join('.'), v))} />`}
+    ${rest && html`<${RestSheet} title=${w.blocks[rest[0]].items[rest[1]].name} value=${expand(w).find(s => !s.warm && s.key === rest.join('.')).rest} option=${ALL_REST} onClose=${() => setRest(null)} onSave=${(v, all) => setW(x => all ? withAllRest(x, v) : withRest(x, rest.join('.'), v))} />`}
     ${leave && html`<${Sheet} title="Discard changes?" onClose=${() => setLeave(false)}><button class="btn bad" onClick=${onCancel}>Discard</button><button class="btn" onClick=${() => setLeave(false)}>Keep editing</button></${Sheet}>`}`;
 }
 

@@ -1,9 +1,10 @@
 """Record the coach. Turns phrases.json into one audio pack per voice.
 
 Usage: python make_voice.py phrases.json kokoro.onnx voices.bin out_dir voice_id pack_name
+If the pack already exists, only phrases it lacks are recorded and added.
 A pack is all clips joined as MP3 bytes plus a JSON index of [offset, length] by phrase.
 """
-import io, json, re, subprocess, sys
+import io, json, os, re, subprocess, sys
 import numpy as np
 from kokoro_onnx import Kokoro
 import onnxruntime as ort
@@ -27,7 +28,10 @@ def trim(a, sr):
     return a
 
 blob, index = io.BytesIO(), {}
+if os.path.exists(f"{out}/{name}.json"):
+    index = json.load(open(f"{out}/{name}.json")); blob.write(open(f"{out}/{name}.bin", "rb").read())
 for i, p in enumerate(json.load(open(phrases))):
+    if p in index: continue
     a, sr = k.create(spoken(p), voice=voice, speed=1.08, lang="en-us")
     a = trim(np.asarray(a, dtype=np.float32), sr)
     rms = np.sqrt(np.mean(a[np.abs(a) > 0.01] ** 2)) if len(a) else 1

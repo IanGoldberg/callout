@@ -3,7 +3,7 @@
 //
 // io = { now(), say(parts) -> Promise<bool>, hush(), speaking(), beep(kind), listen(grammar, cb) -> bool, unlisten(), save(state), change() }
 import { expand } from './model.js';
-import { bests, addBest, recordFor, suggest, lastTime } from './stats.js';
+import { working, bests, addBest, recordFor, suggest, lastTime } from './stats.js';
 import { num, dur } from './phrases.js';
 import { judge, parseWeight, parseCommand } from './speech.js';
 import { findExercise } from './library.js';
@@ -12,19 +12,24 @@ const wait = (io, ms) => io.wait ? io.wait(ms) : new Promise(r => setTimeout(r, 
 const REC = { weight: 'Heaviest yet.', e1rm: 'New record.', reps: 'Most reps yet.', time: 'Longest yet.' };
 
 export class Session {
-  constructor({ workout, settings, sessions, io, saved }) {
-    Object.assign(this, { settings, sessions, io });
+  constructor({ workout, settings, sessions, io, saved, noteFor = () => '' }) {
+    Object.assign(this, { settings, sessions, io, noteFor });
     this.voice = settings.logging === 'voice';
     this.fired = new Set(); this.token = 0; this.ask = null; this.lastTick = io.now();
     if (saved) {
       this.s = structuredClone(saved);
     } else {
       const steps = expand(workout);
-      for (const st of steps) {
+      for (const st of steps) if (!st.warm) {
         st.planned = st.weight;
         const g = settings.suggest ? suggest(sessions, st, settings.inc) : null;
         const last = lastTime(sessions, st.name)?.sets.filter(x => x.weight > 0).at(-1)?.weight;
         if (st.load !== 'bw') { st.weight = g?.weight || last || st.weight || 0; st.why = g?.why || null; }
+      }
+      // A warm-up with no weight picked gets a light one: half of the first working set, then a little more each time
+      for (const st of steps) if (st.warm && !st.weight && st.load !== 'bw') {
+        const top = steps.find(x => x.key === st.key && !x.warm).weight, inc = settings.inc;
+        if (top) st.weight = Math.max(inc, Math.floor(top * Math.min(.8, .5 + .15 * st.round) / inc) * inc);
       }
       this.s = {
         id: `s${io.now().toString(36)}`, workoutId: workout.id, name: workout.name, start: io.now(),
@@ -42,8 +47,8 @@ export class Session {
   workLen(st = this.step) { return st.kind === 'time' ? st.target * (st.perSide ? 2 : 1) : this.settings.pace ? st.target * this.settings.pace * (st.perSide ? 2 : 1) : null; }
   /** Which set of its exercise a log is: { n, of } */
   setNumber(log) {
-    const steps = this.s.steps.filter(x => x.key === log.key);
-    return { n: (log.round ?? this.s.logs.filter(x => x.key === log.key).indexOf(log)) + 1, of: Math.max(steps[0]?.rounds || 1, (log.round ?? 0) + 1) };
+    const like = x => x.key === log.key && !x.warm === !log.warm, steps = this.s.steps.filter(like);
+    return { n: (log.round ?? this.s.logs.filter(like).indexOf(log)) + 1, of: Math.max(steps[0]?.rounds || 1, (log.round ?? 0) + 1) };
   }
   lastLog() { return this.s.logs.at(-1) || null; }
   setsLeft() { return Math.max(0, this.s.steps.length - this.s.i); }
@@ -73,14 +78,18 @@ export class Session {
   /** Speak, unless something newer has happened since */
   async talk(parts) { return this.io.say(parts); }
 
+  /** The first working set straight after its own warm-ups */
+  warmedUp(st) { const p = this.s.steps[this.s.i - 1]; return !st.warm && !!p?.warm && p.key === st.key; }
   isNew(st) { const p = this.s.steps[this.s.i - 1]; return !p || p.key !== st.key || p.name !== st.name; }
   targetWords(st) { return st.kind === 'time' ? dur(st.target) : [st.target <= 50 ? `${st.target} reps` : [...num(st.target), 'reps']]; }
 
   /** "Goblet squat. 3 sets of 10. Last time you did 40 for 10. Try 45 pounds." */
   introParts(st, lead = []) {
-    const out = [...lead];
+    const out = [...lead], note = this.noteFor(st.name);
+    const notes = note && st.round === 0 && !this.warmedUp(st) ? ['Your note.', note] : [];
+    if (st.warm) return [...out, `${st.name}.`, st.rounds === 1 ? '1 warm-up set' : `${st.rounds} warm-up sets`, ...this.warmWords(st), ...notes];
     const inGroup = st.group > 1;
-    const first = inGroup && this.s.steps.findIndex(x => x.block === st.block && x.round === 0) === this.s.i;
+    const first = inGroup && this.s.steps.findIndex(x => x.block === st.block && !x.warm && x.round === 0) === this.s.i;
     if (first) out.push(st.group === 2 ? 'Superset.' : 'Circuit.', st.rounds === 1 ? '1 round' : `${st.rounds} rounds`);
     out.push(`${st.name}.`);
     if (inGroup) out.push(this.targetWords(st));
@@ -99,8 +108,9 @@ export class Session {
     }
     const cue = this.settings.cues && findExercise(st.name)?.cues[0];
     if (cue) out.push(cue);
-    return out;
+    return [...out, ...notes];
   }
+  warmWords(st) { return st.kind === 'time' ? [dur(st.target)] : st.weight ? [num(st.weight), 'pounds', st.target <= 60 ? `for ${st.target}` : ['for', num(st.target)]] : [this.targetWords(st)]; }
   async intro(lead) {
     const st = this.step, t = this.token;
     const parts = this.introParts(st, lead);
@@ -112,6 +122,8 @@ export class Session {
   /** What to say about the coming set, once the last one is dealt with */
   nextParts(resting) {
     const st = this.step; if (!st) return [];
+    if (this.warmedUp(st)) return this.introParts(st, ['Now your working sets.']);
+    if (st.warm && !this.isNew(st)) return ['Rest.', `Warm-up set ${st.round + 1}.`, ...this.warmWords(st)];
     if (this.isNew(st)) {
       if (st.group > 1 && st.round > 0) return [...(resting ? ['Rest.'] : []), st.round === st.rounds - 1 && this.s.steps[this.s.i - 1]?.round !== st.round ? 'Last round.' : 'Next up.', `${st.name}.`, this.targetWords(st)];
       return this.introParts(st, ['Next up.']);
@@ -138,14 +150,14 @@ export class Session {
     const log = {
       name: st.name, kind: st.kind, load: st.load, perSide: st.perSide, weight: st.load === 'bw' ? 0 : st.weight,
       reps: st.kind === 'reps' ? st.target : 0, secs: st.kind === 'time' ? (early ? Math.min(st.target, Math.max(1, Math.round(el / (st.perSide ? 2 : 1)))) : st.target) : el,
-      key: st.key, round: st.round, target: st.target, hi: st.hi, at: this.io.now(),
+      key: st.key, ...(st.warm ? { warm: true } : {}), round: st.round, target: st.target, hi: st.hi, at: this.io.now(),
     };
     this.s.logs.push(log);
     this.s.i++;
     const more = !!this.step;
     this.enter(more ? 'rest' : 'finishing', more ? Math.max(st.rest, 5) : null);
     if (!early || st.kind === 'time') this.io.beep('end');
-    if (st.kind === 'reps' && this.voice) this.askFor(log);
+    if (st.kind === 'reps' && this.voice && !st.warm) this.askFor(log); // warm-ups are written down as planned
     else { this.scoreLast(); this.afterLog(st.kind === 'time' && more ? [] : ['Nice work.']); }
   }
 
@@ -217,9 +229,10 @@ export class Session {
   }
 
   /** Change the rest after an exercise, for the set just done and the ones to come */
-  setRest(key, secs) {
-    for (const st of this.s.steps) if (st.key === key) st.rest = secs;
-    if (this.phase === 'rest' && !this.s.first && this.s.steps[this.s.i - 1]?.key === key) {
+  setRest(key, secs, warm = false) {
+    const like = x => x?.key === key && !x.warm === !warm;
+    for (const st of this.s.steps) if (like(st)) st.rest = secs;
+    if (this.phase === 'rest' && !this.s.first && like(this.s.steps[this.s.i - 1])) {
       this.s.len = Math.max(secs, this.elapsed() + 3.2); this.fired.clear();
     }
     this.persist();
@@ -227,7 +240,7 @@ export class Session {
 
   /** Records and carrying the weight forward to the next sets of the same exercise */
   settle(log) {
-    const latest = this.s.logs.findLast(l => l.key === log.key) === log; // fixing an older set leaves the plan alone
+    const latest = !log.warm && this.s.logs.findLast(l => l.key === log.key) === log; // fixing an older set leaves the plan alone
     if (latest) for (const st of this.s.steps.slice(this.s.i)) if (st.key === log.key && st.name === log.name && log.weight) { st.weight = log.weight; st.why = null; }
     this.scoreAll(); this.persist();
   }
@@ -235,6 +248,7 @@ export class Session {
   scoreAll() {
     const seen = new Map();
     for (const l of this.s.logs) {
+      if (l.warm) { l.pr = null; continue; }
       if (!seen.has(l.name)) seen.set(l.name, { ...(this.bests.get(l.name) || this.bests.set(l.name, bests(this.sessions, l.name)).get(l.name)) });
       const b = seen.get(l.name), had = b.count;
       l.pr = b.fresh ? null : recordFor(b, l);
@@ -266,7 +280,7 @@ export class Session {
     if (this.ask) return;
     if (this.phase !== 'finishing') this.enter('finishing', null);
     this.io.unlisten();
-    const n = this.s.logs.length, prs = this.s.logs.filter(l => l.pr).length;
+    const n = working(this.s.logs).length, prs = this.s.logs.filter(l => l.pr).length;
     this.s.phase = 'done'; this.s.end = this.s.logs.at(-1)?.at || this.io.now(); this.persist(); this.io.done?.();
     if (n) this.talk(["That's the workout. Great job.", 'You finished', n === 1 ? '1 set' : n <= 12 ? `${n} sets` : [num(n), 'sets'], ...(prs ? ['and set', prs === 1 ? '1 new record.' : [num(prs), 'new records.']] : [])]);
   }
@@ -277,7 +291,7 @@ export class Session {
   result() {
     return {
       id: this.s.id, workoutId: this.s.workoutId, name: this.s.name, start: this.s.start, end: this.s.end || this.io.now(),
-      sets: this.s.logs.map(({ name, kind, load, perSide, weight, reps, secs, pr, check }) => ({ name, kind, load, perSide, weight, reps, secs, ...(pr ? { pr } : {}), ...(check ? { check } : {}) })),
+      sets: this.s.logs.map(({ warm, name, kind, load, perSide, weight, reps, secs, pr, check }) => ({ name, kind, load, perSide, weight, reps, secs, ...(warm ? { warm } : {}), ...(pr ? { pr } : {}), ...(check ? { check } : {}) })),
     };
   }
 
@@ -346,14 +360,15 @@ export class Session {
     this.enter('rest', 15); this.afterLog(['Skipped.']);
   }
   addSet() {
-    const st = this.step || this.s.steps.at(-1), at = this.s.steps.findLastIndex(x => x.key === st.key);
+    const st = this.step || this.s.steps.at(-1), at = this.s.steps.findLastIndex(x => x.key === st.key && !x.warm);
     this.s.steps.splice(at + 1, 0, { ...this.s.steps[at], round: this.s.steps[at].round + 1 });
-    for (const x of this.s.steps) if (x.key === st.key) x.rounds++;
+    for (const x of this.s.steps) if (x.key === st.key && !x.warm) x.rounds++;
     this.persist();
   }
   swap(item) {
     const st = this.step; if (!st) return;
     const key = st.key;
+    this.s.steps = this.s.steps.filter((x, i) => i < this.s.i || x.key !== key || !x.warm); // its warm-ups were for the other exercise
     for (let i = this.s.i; i < this.s.steps.length; i++) {
       const x = this.s.steps[i]; if (x.key !== key) continue;
       const g = this.settings.suggest ? suggest(this.sessions, { ...x, name: item.name, load: item.load, kind: item.kind }, this.settings.inc) : null;
@@ -403,10 +418,10 @@ export class Session {
       }
     }
   }
-  setName() { const st = this.step; return this.isNew(st) ? `${st.name}.` : st.round === st.rounds - 1 ? 'Last set.' : `Set ${st.round + 1}.`; }
+  setName() { const st = this.step; return st.warm ? `Warm-up set ${st.round + 1}.` : this.isNew(st) ? `${st.name}.` : st.round === st.rounds - 1 ? 'Last set.' : `Set ${st.round + 1}.`; }
   cue() {
     if (!this.settings.cues) return;
     const st = this.step, c = findExercise(st.name)?.cues; if (!c) return;
-    this.talk([st.round === st.rounds - 1 && st.rounds > 2 ? 'Finish strong.' : c[(st.round + 1) % c.length]]);
+    this.talk([!st.warm && st.round === st.rounds - 1 && st.rounds > 2 ? 'Finish strong.' : c[(st.round + 1) % c.length]]);
   }
 }

@@ -81,3 +81,20 @@ test('rest for each exercise in a group', () => {
   const t = parseWorkoutText('A1. Row 3x10 rest 15s\nA2. Rear delt fly 3x12 rest 75s')[0].blocks[0]; assert.deepEqual([t.items[0].rest, t.rest, t.items[1].rest], [15, 75, undefined]);
   const x = withRest(w, '0.0', 45); assert.deepEqual(expand(x).slice(0, 2).map(s => s.rest), [45, 60]); assert.equal(withRest(w, '0.1', 90).blocks[0].rest, 90); assert.deepEqual(parseWorkoutText(toText(x))[0].blocks, x.blocks);
 });
+import { months } from '../../docs/js/calendar.js';
+import { suggest as sug, progress as prog, bests as bst, volume as vol } from '../../docs/js/stats.js';
+test('warm-up sets: order, text and back, and they never count', () => {
+  const w = parseWorkoutText('Goblet squat 3x10 @ 50, rest 90s\nWarm-up: 10 @ 20 lb, 6 reps @ 35, rest 30s\nSuperset, 2 rounds, rest 60s\n- Lateral raise 12\n  Warm-up 12 @ 5\n- Push-up 10')[0];
+  assert.deepEqual(w.blocks[0].items[0].warm, [{ weight: 20, target: 10 }, { weight: 35, target: 6 }]);
+  assert.deepEqual(expand(w).map(s => [s.name[0], !!s.warm, s.target, s.rest]), [['G', true, 10, 30], ['G', true, 6, 30], ['G', false, 10, 90], ['G', false, 10, 90], ['G', false, 10, 90], ['L', true, 12, 45], ['L', false, 12, 10], ['P', false, 10, 60], ['L', false, 12, 10], ['P', false, 10, 60]]);
+  assert.deepEqual(parseWorkoutText(toText(w))[0].blocks, w.blocks);
+  const set = (weight, reps, warm) => ({ name: 'Goblet squat', kind: 'reps', weight, reps, secs: 0, load: 'one', ...(warm ? { warm } : {}) });
+  const ss = [{ id: 'a', start: 1, sets: [set(90, 20, true), set(50, 10), set(50, 10)] }, { id: 'b', start: 2, sets: [set(90, 20, true)] }];
+  assert.equal(bst(ss, 'Goblet squat').weight, 50); assert.equal(prog(ss, 'Goblet squat').points.length, 1); assert.equal(sug(ss, { name: 'Goblet squat', kind: 'reps', target: 10, rounds: 2 }).weight, 55); assert.equal(vol(ss[0].sets), 1000);
+});
+test('calendar goes back to the very first workout', () => {
+  const at = (y, m, d, id) => ({ id, name: 'Push', start: new Date(y, m, d, 23, 30).getTime(), sets: [] }), now = new Date(2026, 11, 28, 9).getTime();
+  const m = months([at(2024, 1, 29, 'a'), at(2026, 11, 28, 'b'), at(2026, 11, 28, 'c')], now);
+  assert.equal(m.length, 35); assert.equal(m[0].name, 'December 2026'); assert.equal(m[0].blanks, 1); assert.equal(m[0].days[27].sessions.length, 2); assert.ok(m[0].days[27].today && m[0].days[28].future); const f = m.at(-1); assert.equal(f.name, 'February 2024'); assert.equal(f.days.length, 29); assert.equal(f.days[28].sessions[0].id, 'a');
+  assert.equal(months([], now).length, 1);
+});

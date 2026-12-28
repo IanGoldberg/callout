@@ -36,6 +36,7 @@ export const FIXED = [
   'Paused.', "And we're back.", 'Skipped.', 'Thirty more seconds.', 'Going back.', 'Say done when you finish.', 'Say ready to start early.',
   'Almost there.', 'Two to go.', 'Last one.', 'Finish strong.', 'Keep breathing.',
   "That's the workout. Great job.", 'You finished', 'sets', 'and set', 'new records.', '1 new record.',
+  'Now your working sets.', 'Your note.',
   'Welcome back. Say ready when you want to go.',
   "Hi, I'm your coach. I'll call out every set, count your rest, and write down your numbers.",
   "Sound check. If you can hear me, you're all set.",
@@ -48,6 +49,7 @@ export function allPhrases() {
   for (let i = 300; i <= 900; i += 100) s.add(String(i));
   for (let i = 1; i <= 60; i++) s.add(`for ${i}`);
   for (let i = 1; i <= 12; i++) { s.add(i === 1 ? '1 set' : `${i} sets`); s.add(i === 1 ? '1 round' : `${i} rounds`); s.add(`Set ${i}.`); s.add(`Round ${i}.`); }
+  for (let i = 1; i <= 5; i++) { s.add(i === 1 ? '1 warm-up set' : `${i} warm-up sets`); s.add(`Warm-up set ${i}.`); }
   for (let i = 1; i <= 50; i++) s.add(`of ${i}`);
   for (let i = 1; i <= 50; i++) s.add(i === 1 ? '1 rep' : `${i} reps`);
   for (const e of EXERCISES) { s.add(`${e.name}.`); for (const c of e.cues) s.add(c); }

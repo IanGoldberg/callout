@@ -3,7 +3,7 @@ import { html, useState, useEffect, useRef } from './preact.js';
 export { html, useState, useEffect, useRef };
 
 const P = {
-  clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 7.500V12l3 2', back: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', x: 'M6 6l12 12M18 6L6 18', check: 'M5 12.5l4.5 4.5L19 7.5',
+  note: 'M6 4h12v11l-5 5H6zM13 20v-5h5M9 8.500h6M9 12h4', flame: 'M12 3c1 4 5 5.500 5 10.500a5 5 0 01-10 0c0-2 1-3.500 2-4.500 0 2 1 3 2 3 1-2 0-6 1-9z', clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 7.500V12l3 2', back: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', x: 'M6 6l12 12M18 6L6 18', check: 'M5 12.5l4.5 4.5L19 7.5',
   up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', play: 'M8 5l11 7-11 7z', pause: 'M9 5v14M15 5v14', share: 'M12 15V4M8 7.5L12 3.5l4 4M6 12v7.5h12V12',
   more: 'M5 12h.01M12 12h.01M19 12h.01', dumb: 'M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12', chart: 'M5 19V11M12 19V5M19 19v-6', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
   mic: 'M12 4a2.5 2.5 0 00-2.5 2.5v5a2.5 2.5 0 005 0v-5A2.5 2.5 0 0012 4zM6 11.5a6 6 0 0012 0M12 17.5V21', trash: 'M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7', list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
@@ -33,6 +33,13 @@ export function Stepper({ label, value, onChange, step = 1, min = 0, max = 999, 
 }
 
 export const Seg = ({ value, onChange, options, label }) => html`<div class="seg" role="group" aria-label=${label}>${options.map(([v, t]) => html`<button type="button" aria-pressed=${v === value} onClick=${() => onChange(v)}>${t}</button>`)}</div>`;
+/** One optional line. Saved when you leave the box. */
+export function NoteField({ label, value, onSave, placeholder }) {
+  const [t, set] = useState(value), last = useRef(value);
+  const keep = v => { if (v.trim() !== last.current) { last.current = v.trim(); onSave(v); } }, now = useRef(t); now.current = t;
+  useEffect(() => () => keep(now.current), []);
+  return html`<label class="field">${label}<input class="text" maxlength="160" placeholder=${placeholder} value=${t} onInput=${e => set(e.target.value)} onBlur=${() => keep(t)} onKeyDown=${e => e.key === 'Enter' && e.target.blur()} /></label>`;
+}
 export const Toggle = ({ on, onChange, title, sub }) => html`<button type="button" class="row" role="switch" aria-checked=${!!on} onClick=${() => onChange(!on)}><span class="t"><b>${title}</b>${sub && html`<span class="s">${sub}</span>`}</span><span class="sw"></span></button>`;
 
 export function Sheet({ title, onClose, children, tall }) {

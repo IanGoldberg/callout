@@ -1,7 +1,7 @@
 // Connects a Session to the real phone: sound, microphone, screen lock and storage.
 import * as A from './audio.js';
 import { Session } from './session.js';
-import { db, setActive, putSession } from './store.js';
+import { db, setActive, putSession, noteFor } from './store.js';
 import { toast } from './ui.js';
 
 const FILES = ['../vosk/model-en-small.tar.gz', '../vosk/vosk.wasm', '../vosk/vosk.worker.js'].map(p => new URL(p, import.meta.url).href);
@@ -78,7 +78,7 @@ export async function start({ workout, saved, tapOnly }) {
   await A.unlock();
   if (!live()) return;
   run.sound = A.isRunning();
-  run.session = new Session({ workout, settings, sessions: db.sessions, io, saved });
+  run.session = new Session({ workout, settings, sessions: db.sessions, io, saved, noteFor });
   run.stage = 'live'; keepAwake();
   clearInterval(ticker); ticker = setInterval(tick, 100);
   if (saved) run.session.resumeSaved(); else run.session.begin();

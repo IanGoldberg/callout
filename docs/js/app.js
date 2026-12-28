@@ -1,15 +1,17 @@
 import { h, render } from './preact.js';
 import { html, useState, useEffect, Icon, IconBtn, Seg, Stepper, Toggle, Sheet, Toaster, toast, copy, go, when } from './ui.js';
-import { db, loadAll, subscribe, setting, getWorkout, putWorkout, removeWorkout, removeSession, backup, restore, onSaveError, setActive } from './store.js';
+import { db, loadAll, subscribe, setting, getWorkout, putWorkout, removeWorkout, removeSession, backup, restore, onSaveError, setActive, noteFor } from './store.js';
 import { STARTERS } from './starters.js';
-import { describe, blockLabel, estimateMinutes, equipmentOf, fmtSecs, uid, toText, fmtW, expand, switchRest, withRest, withAllRest } from './model.js';
+import { describe, blockLabel, estimateMinutes, equipmentOf, fmtSecs, uid, toText, fmtW, expand, describeWarm, switchRest, withRest, withAllRest } from './model.js';
 import { EQUIP_LABEL, findExercise } from './library.js';
 import { linkFor, decode } from './share.js';
-import { week, exerciseList, progress, bests, suggest, historyOf } from './stats.js';
+import { week, exerciseList, progress, bests, suggest, historyOf, working } from './stats.js';
 import { run, start, audio, fetchVoice, voiceReady } from './runner.js';
 import { Live, SessionSets, SessionStats, HowTo, setText, Rec } from './live.js';
-import { Editor, Paste, RestSheet, RestRow, restLabel, ALL_REST } from './edit.js';
+import { ExerciseNote, Editor, Paste, RestSheet, RestRow, restLabel, ALL_REST } from './edit.js';
 import { Chart } from './chart.js';
+import { Calendar } from './calendar.js';
+import { Tile, Glyph, lookOf } from './look.js';
 
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isPhone = /iPhone|iPad|Android/i.test(navigator.userAgent), isApple = /iPhone|iPad/i.test(navigator.userAgent);
@@ -18,6 +20,7 @@ const find = id => getWorkout(id) || STARTERS.find(w => w.id === id);
 const lastDone = id => db.sessions.reduce((t, s) => s.workoutId === id ? Math.max(t, s.start) : t, 0);
 const fits = w => equipmentOf(w).every(e => db.settings.equipment.includes(e));
 const soon = t => when(t).replace(/^(Today|Yesterday)$/, x => x.toLowerCase());
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const mins = w => `${estimateMinutes(w, db.settings.setup)} min`;
 const gear = w => equipmentOf(w).map(e => EQUIP_LABEL[e].toLowerCase()).join(', ') || 'no equipment';
 
@@ -30,12 +33,12 @@ function Home() {
   // Your own workouts come round in turn: the one you did longest ago is next
   const pool = mine.length ? mine : starters.filter(w => lastDone(w.id));
   const next = pool.length ? [...pool].sort((x, y) => lastDone(x.id) - lastDone(y.id))[0] : starters[0];
-  const Row = w => html`<li><a class="row" href=${`#/w/${w.id}`}><span class="t"><b>${w.name}</b><span class="s">${mins(w)} · ${lastDone(w.id) ? when(lastDone(w.id)) : gear(w)}</span></span><${Icon} n="right" /></a></li>`;
+  const Row = w => html`<li><a class="row" href=${`#/w/${w.id}`}><${Tile} of=${w} /><span class="t"><b>${w.name}</b><span class="s">${mins(w)} · ${lastDone(w.id) ? when(lastDone(w.id)) : gear(w)}</span></span><${Icon} n="right" /></a></li>`;
   return html`<main class="page"><div class="head"><h1>Workouts</h1><${IconBtn} n="plus" label="Add a workout" onClick=${() => setAdd('menu')} /></div>
-    <div class="week" role="img" aria-label=${`${week(db.sessions).filter(d => d.done).length} workout days this week`}>${week(db.sessions).map(d => html`<div class=${`${d.done ? 'on' : ''} ${d.today ? 'now' : ''}`}><i>${d.done && html`<${Icon} n="check" />`}</i>${d.label}</div>`)}</div>
-    ${a ? html`<section class="next"><div><p class="soft">In progress</p><h2>${a.name}</h2><p class="soft">${a.logs.length} of ${a.steps.length} sets done</p></div><button class="btn go xl" onClick=${() => start({ saved: a })}><${Icon} n="play" />Pick up where you left off</button>
+    <div class="week" role="img" aria-label=${`${week(db.sessions).filter(d => d.done).length} workout days this week`}>${week(db.sessions).map(d => html`<div class=${`${d.done ? 'on' : ''} ${d.today ? 'now' : ''}`}><i class=${d.done ? `c${lookOf(d.done).color}` : ''}>${d.done && html`<${Glyph} n=${lookOf(d.done).icon} />`}</i>${d.label}</div>`)}</div>
+    ${a ? html`<section class="next"><${Glyph} n=${lookOf({ workoutId: a.workoutId, name: a.name, sets: a.steps }).icon} /><div><p>In progress</p><h2>${a.name}</h2><p>${a.logs.length} of ${a.steps.length} sets done</p></div><button class="btn go xl" onClick=${() => start({ saved: a })}><${Icon} n="play" />Pick up where you left off</button>
         <button class="btn plain" onClick=${() => finishActive(a)}>${a.logs.length ? 'End and save it' : 'Discard it'}</button></section>`
-      : next && html`<section class="next"><div><p class="soft">${lastDone(next.id) ? `Next up · last done ${soon(lastDone(next.id))}` : db.sessions.length ? 'Next up' : 'Start here'}</p><h2>${next.name}</h2><p class="soft">${mins(next)} · ${next.blocks.flatMap(b => b.items).length} exercises · ${gear(next)}</p></div>
+      : next && html`<section class="next"><${Glyph} n=${lookOf(next).icon} /><div><p>${lastDone(next.id) ? `Next up · last done ${soon(lastDone(next.id))}` : db.sessions.length ? 'Next up' : 'Start here'}</p><h2>${next.name}</h2><p>${mins(next)} · ${plural(next.blocks.flatMap(b => b.items).length, 'exercise')} · ${gear(next)}</p></div>
         <div class="two"><a class="btn" style="color:inherit;text-decoration:none" href=${`#/w/${next.id}`}>See plan</a><button class="btn go" onClick=${() => start({ workout: next })}><${Icon} n="play" />Start</button></div></section>`}
     <section class="sec"><h2>Your workouts</h2>${mine.length ? html`<ul class="list">${mine.map(Row)}</ul>` : html`<div class="note"><p>Paste a workout from your notes, or build one.</p><div class="two"><button class="btn" onClick=${() => setAdd('paste')}>Paste</button><button class="btn" onClick=${() => go('/new')}>Build</button></div></div>`}</section>
     ${starters.length ? html`<section class="sec"><h2>Starter workouts</h2><ul class="list">${starters.map(Row)}</ul></section>` : null}
@@ -49,8 +52,8 @@ async function finishActive(a) {
 }
 
 const Blocks = ({ w, onRest }) => html`${w.blocks.map((b, bi) => html`<section class="block">${b.items.length > 1 && html`<div class="tag"><span>${blockLabel(b)}</span><span>${b.rounds} rounds</span></div>`}
-  ${b.items.map((it, ii) => { const secs = ii < b.items.length - 1 ? switchRest(b, it) : b.rest, st = { ...expand({ blocks: [{ ...b, items: [it] }] })[0] }, g = db.settings.suggest && suggest(db.sessions, st, db.settings.inc), last = historyOf(db.sessions, it.name)[0];
-    return html`<a class="row" href=${`#/ex/${encodeURIComponent(it.name)}`}><span class="t"><b>${it.name}</b><span class="s num">${describe({ ...it, weight: 0 }, b.items.length > 1 ? 0 : b.rounds)}${onRest ? '' : ` · rest ${fmtSecs(secs)}`}</span>${last && html`<span class="s num">Last: ${last.sets.map(setText).slice(0, 5).join(', ')}</span>`}</span>${(g?.weight || it.weight) ? html`<span class="val num">${fmtW(g?.weight || it.weight)} lb</span>` : null}</a>${onRest && html`<${RestRow} label=${restLabel(b, ii)} name=${it.name} secs=${secs} onClick=${() => onRest(`${bi}.${ii}`, it.name, secs)} />`}`; })}</section>`)}`;
+  ${b.items.map((it, ii) => { const secs = ii < b.items.length - 1 ? switchRest(b, it) : b.rest, st = { ...expand({ blocks: [{ ...b, items: [it] }] }).find(x => !x.warm) }, g = db.settings.suggest && suggest(db.sessions, st, db.settings.inc), last = historyOf(db.sessions, it.name)[0];
+    return html`<a class="row" href=${`#/ex/${encodeURIComponent(it.name)}`}><span class="t"><b>${it.name}</b><span class="s num">${describe({ ...it, weight: 0 }, b.items.length > 1 ? 0 : b.rounds)}${onRest ? '' : ` · rest ${fmtSecs(secs)}`}</span>${it.warm && html`<span class="s num">Warm-up: ${describeWarm(it)}</span>`}${last && html`<span class="s num">Last: ${last.sets.map(setText).slice(0, 5).join(', ')}</span>`}${noteFor(it.name) && html`<span class="s mine">${noteFor(it.name)}</span>`}</span>${(g?.weight || it.weight) ? html`<span class="val num">${fmtW(g?.weight || it.weight)} lb</span>` : null}</a>${onRest && html`<${RestRow} label=${restLabel(b, ii)} name=${it.name} secs=${secs} onClick=${() => onRest(`${bi}.${ii}`, it.name, secs)} />`}`; })}</section>`)}`;
 
 function WorkoutView({ id }) {
   const base = find(id), w = today.get(id) || base, [menu, setMenu] = useState(null), [rest, setRest] = useState(null);
@@ -60,16 +63,16 @@ function WorkoutView({ id }) {
     const n = all ? withAllRest(w, secs) : withRest(w, rest.key, secs);
     if (today.has(id)) { today.set(id, n); return setMenu(null); }
     if (!starter) return putWorkout(n);
-    const { note, ...own } = n; own.id = uid(); await putWorkout(own); go(`/w/${own.id}`); toast('Saved to your workouts');
+    const { note, ...own } = n; own.id = uid(); own.color = lookOf(base).color; await putWorkout(own); go(`/w/${own.id}`); toast('Saved to your workouts');
   };
   const share = async () => { const url = await linkFor(base); try { if (navigator.share) return await navigator.share({ title: base.name, url }); } catch (e) { if (e.name === 'AbortError') return; } toast(await copy(url) ? 'Link copied' : 'Could not copy the link'); };
   return html`<main class="page sub act"><${Up} to="/"><${IconBtn} n="share" label="Share workout" onClick=${share} /><${IconBtn} n="edit" label="Edit workout" onClick=${() => go(`/edit/${id}`)} />${!starter && html`<${IconBtn} n="more" label="More" onClick=${() => setMenu('m')} />`}</${Up}>
-    <div><h1>${w.name}</h1><p class="soft" style="margin-top:8px">${mins(w)} · ${expand(w).length} sets · ${gear(w)}</p>${w.note && html`<p style="margin-top:10px">${w.note}</p>`}</div>
+    <div><h1>${w.name}</h1><p class="soft" style="margin-top:8px">${mins(w)} · ${expand(w).filter(x => !x.warm).length} sets · ${gear(w)}</p>${w.note && html`<p style="margin-top:10px">${w.note}</p>`}</div>
     ${today.has(id) && html`<div class="note"><b>Changed for today only</b><button class="btn" onClick=${() => { today.delete(id); setMenu(null); toast('Back to the original'); }}>Undo changes</button></div>`}
     <${Blocks} w=${w} onRest=${(key, name, secs) => setRest({ key, name, secs })} />
     <div class="dock"><button class="btn go xl" disabled=${!!db.active} onClick=${() => { start({ workout: w }); today.delete(id); }}><${Icon} n="play" />${db.active ? 'Finish your other workout first' : 'Start workout'}</button></div></main>
     ${rest && html`<${RestSheet} title=${rest.name} value=${rest.secs} option=${ALL_REST} onClose=${() => setRest(null)} onSave=${saveRest} />`}
-    ${menu === 'm' && html`<${Sheet} title=${w.name} onClose=${() => setMenu(null)}><button class="btn" onClick=${() => { putWorkout({ ...structuredClone(base), id: uid(), name: `${base.name} copy`.slice(0, 60) }); setMenu(null); go('/'); toast('Copied'); }}>Make a copy</button>
+    ${menu === 'm' && html`<${Sheet} title=${w.name} onClose=${() => setMenu(null)}><button class="btn" onClick=${() => { putWorkout({ ...structuredClone(base), color: undefined, id: uid(), name: `${base.name} copy`.slice(0, 60) }); setMenu(null); go('/'); toast('Copied'); }}>Make a copy</button>
       <button class="btn" onClick=${async () => { toast(await copy(toText(base)) ? 'Copied as text' : 'Could not copy'); setMenu(null); }}>Copy as text</button><button class="btn bad" onClick=${() => setMenu('d')}>Delete workout</button></${Sheet}>`}
     ${menu === 'd' && html`<${Sheet} title="Delete ${w.name}?" onClose=${() => setMenu(null)}><p>Your past sessions stay in History.</p><button class="btn bad" onClick=${() => { removeWorkout(id); go('/'); toast('Deleted'); }}>Delete</button><button class="btn" onClick=${() => setMenu(null)}>Keep it</button></${Sheet}>`}`;
 }
@@ -79,7 +82,7 @@ function EditView({ id }) {
   if (!base) return html`<${Missing} />`;
   const save = async (w, onlyToday) => {
     if (onlyToday) { today.set(id, w); return go(`/w/${id}`); }
-    const { note, ...rest } = w, n = { ...rest, id: starter ? uid() : w.id, ...(starter ? {} : note ? { note } : {}) };
+    const { note, ...rest } = w, n = { ...rest, id: starter ? uid() : w.id, ...(starter ? { color: w.color ?? lookOf(base).color } : note ? { note } : {}) };
     today.delete(id); await putWorkout(n); if (starter) toast('Saved to your workouts'); go(`/w/${n.id}`);
   };
   return html`<${Editor} initial=${today.get(id) || base} isNew=${isNew} todayOk=${!isNew} onDone=${save} onCancel=${() => go(isNew ? '/' : `/w/${id}`)} />`;
@@ -102,9 +105,10 @@ function History() {
   const pick = t => { sessionStorage.setItem('htab', t); setTab(t); };
   const ss = [...db.sessions].sort((a, b) => b.start - a.start);
   const [n, setN] = useState(30);
-  return html`<main class="page"><h1>History</h1><${Seg} label="Show" value=${tab} onChange=${pick} options=${[['log', 'Sessions'], ['ex', 'Exercises']]} />
+  return html`<main class="page"><h1>History</h1><${Seg} label="Show" value=${tab} onChange=${pick} options=${[['log', 'List'], ['cal', 'Calendar'], ['ex', 'Exercises']]} />
     ${!ss.length ? html`<div class="note"><p>Finish a workout and it shows up here, with your records and progress.</p></div>`
-      : tab === 'log' ? html`<ul class="list">${ss.slice(0, n).map(s => html`<li><a class="row" href=${`#/log/${s.id}`}><span class="t"><b>${s.name}</b><span class="s">${when(s.start)} · ${s.sets.length} ${s.sets.length === 1 ? 'set' : 'sets'} · ${Math.max(1, Math.round((s.end - s.start) / 60000))} min</span></span>${s.sets.some(x => x.pr) && html`<span class="rec"><${Icon} n="star" />${s.sets.filter(x => x.pr).length}</span>`}<${Icon} n="right" /></a></li>`)}</ul>${ss.length > n && html`<button class="btn" onClick=${() => setN(n + 30)}>Show more</button>`}`
+      : tab === 'cal' ? html`<${Calendar} sessions=${ss} />`
+      : tab === 'log' ? html`<ul class="list">${ss.slice(0, n).map(s => html`<li><a class="row" href=${`#/log/${s.id}`}><${Tile} of=${s} /><span class="t"><b>${s.name}</b><span class="s">${when(s.start)} · ${working(s.sets).length} ${working(s.sets).length === 1 ? 'set' : 'sets'} · ${Math.max(1, Math.round((s.end - s.start) / 60000))} min</span></span>${s.sets.some(x => x.pr) && html`<span class="rec"><${Icon} n="star" />${s.sets.filter(x => x.pr).length}</span>`}<${Icon} n="right" /></a></li>`)}</ul>${ss.length > n && html`<button class="btn" onClick=${() => setN(n + 30)}>Show more</button>`}`
       : html`<ul class="list">${exerciseList(db.sessions).map(e => { const b = bests(db.sessions, e.name); return html`<li><a class="row" href=${`#/ex/${encodeURIComponent(e.name)}`}><span class="t"><b>${e.name}</b><span class="s">${when(e.last)} · ${e.sessions} ${e.sessions === 1 ? 'session' : 'sessions'}</span></span><span class="val num">${b.weight ? `${fmtW(b.weight)} lb` : b.secs ? fmtSecs(b.secs) : `${b.reps} reps`}</span><${Icon} n="right" /></a></li>`; })}</ul>`}
     </main><${Tabs} at="history" />`;
 }
@@ -123,6 +127,7 @@ function ExerciseView({ name }) {
     ${hs.length ? html`<div class="stats">${b.weight ? html`<div><b class="num">${fmtW(b.weight)}</b><span>heaviest, lb</span></div><div><b class="num">${Math.round(b.e1rm)}</b><span>est. one-rep max</span></div>` : b.secs ? html`<div><b class="num">${fmtSecs(b.secs)}</b><span>longest</span></div>` : html`<div><b class="num">${b.reps}</b><span>most reps</span></div>`}<div><b class="num">${hs.length}</b><span>${hs.length === 1 ? 'session' : 'sessions'}</span></div></div>` : null}
     ${p.points.length > 1 ? html`<${Chart} points=${p.points} metric=${p.metric} />` : null}
     ${e && html`<section class="note"><h2>How to do it</h2><${HowTo} name=${name} /><p class="soft">${e.cues.join(' ')}</p><a class="btn" style="color:inherit;text-decoration:none" target="_blank" rel="noopener noreferrer" href=${`https://www.youtube.com/results?search_query=${encodeURIComponent(`how to ${e.name} form`)}`}>Watch videos on YouTube</a></section>`}
+    <${ExerciseNote} name=${e?.name || name} />
     ${hs.length ? html`<section class="sec"><h2>Past sessions</h2><ul class="list">${hs.slice(0, 40).map(h => html`<li><a class="row" href=${`#/log/${h.id}`}><span class="t"><b>${when(h.start)}</b><span class="s num">${h.sets.map(setText).join(', ')}</span>${h.sets.some(s => s.pr) && html`<${Rec} pr=${h.sets.findLast(s => s.pr).pr} />`}</span><${Icon} n="right" /></a></li>`)}</ul></section>` : html`<p class="soft">You haven't logged this one yet.</p>`}</main>`;
 }
 

@@ -39,6 +39,8 @@ export function cleanWorkout(w) {
       if (i.hi && !Array.isArray(out.target) && one(i.hi) > out.target) out.hi = one(i.hi);
       if (i.perSide) out.perSide = true;
       if (Number.isFinite(i.rest)) out.rest = clampInt(i.rest, 0, 900, TRANSITION);
+      const warm = (Array.isArray(i.warm) ? i.warm : []).slice(0, 5).filter(Boolean).map(x => ({ weight: Number(x.weight) > 0 && Number(x.weight) < 1000 ? Math.round(Number(x.weight) * 4) / 4 : 0, target: one(x.target) }));
+      if (warm.length) { out.warm = warm; if (Number.isFinite(i.warmRest)) out.warmRest = clampInt(i.warmRest, 0, 900, 45); }
       const wt = Number(i.weight); if (wt > 0 && wt < 1000) out.weight = Math.round(wt * 4) / 4;
       if (['pair', 'one', 'bw'].includes(i.load)) out.load = i.load;
       return out;
@@ -47,7 +49,7 @@ export function cleanWorkout(w) {
     return items.length ? { rounds: clampInt(b.rounds, 1, 20, 3), rest: clampInt(b.rest, 0, 900, 60), items } : null;
   }).filter(Boolean);
   if (!blocks.length) return null;
-  return { id: typeof w.id === 'string' ? w.id : uid(), name: (typeof w.name === 'string' && tidy(w.name) || 'Workout').slice(0, 60), blocks, ...(w.note ? { note: String(w.note).slice(0, 300) } : {}) };
+  return { id: typeof w.id === 'string' ? w.id : uid(), name: (typeof w.name === 'string' && tidy(w.name) || 'Workout').slice(0, 60), blocks, ...(Number.isInteger(w.color) && w.color >= 0 && w.color < 8 ? { color: w.color } : {}), ...(w.note ? { note: String(w.note).slice(0, 300) } : {}) };
 }
 
 /* ---------- Reading pasted text ---------- */
@@ -120,6 +122,9 @@ export function parseWorkoutText(text) {
   for (const raw of text.replace(/\r/g, '').split('\n')) {
     const line = raw.trim();
     if (!line) { blank = true; if (group?.items.length) group = null; lastTag = null; continue; }
+    const wm = line.match(/^[-*•\s]*warm[- ]?up(?: sets?)?:? +(.+?)(?:,? +rest (\d+) ?s)?$/i), into = (group?.items.length ? group : w?.blocks.at(-1))?.items.at(-1);
+    const warm = wm && into && wm[1].split(/ *, */).map(x => x.match(/^(\d{1,3}) ?(?:reps?|s|secs?)?(?: ?@ ?(\d+(?:\.\d+)?) ?(?:lbs?|pounds?)?)?$/i));
+    if (warm?.every(Boolean)) { into.warm = warm.map(m => ({ target: +m[1], weight: +(m[2] || 0) })); if (wm[2]) into.warmRest = +wm[2]; continue; }
     const bare = line.replace(/^#+\s*/, '').replace(/^\*+|\*+$/g, '').replace(/:\s*$/, '').trim();
     // Group header: "Superset", "Circuit, 3 rounds, rest 60s", "4 rounds:"
     const head = bare.match(/^(super ?set|giant set|circuit|tri-?set|emom|finisher circuit)\b(.*)$/i) || (/^\d{1,2} ?rounds?\b(?! of \d)/i.test(bare) && !/[a-z]{3}/i.test(bare.replace(/\b(rounds?|rest|seconds?|secs?|minutes?|mins?|between|for|of|each|x|the|following)\b/gi, '')) ? [bare, '', bare] : null);
@@ -174,10 +179,17 @@ export function withRest(w, key, secs) {
 }
 /** The same rest after every exercise */
 export const withAllRest = (w, secs) => ({ ...w, blocks: w.blocks.map(b => ({ ...b, rest: secs, items: b.items.map(({ rest, ...it }) => it) })) });
+export const warmRest = (b, it) => it.warmRest ?? Math.min(45, b.rest || 45);
+export const describeWarm = it => it.warm.map(x => `${x.weight ? `${fmtW(x.weight)} × ` : ''}${it.kind === 'time' ? fmtSecs(x.target) : x.weight ? x.target : `${x.target} reps`}`).join(', ');
 /** Every set in order. rest = seconds after it. */
 export function expand(workout) {
   const steps = [];
   workout.blocks.forEach((b, bi) => {
+    // Warm-up sets come first, all of an exercise's together
+    b.items.forEach((it, ii) => (it.warm || []).forEach((x, r) => steps.push({
+      key: `${bi}.${ii}`, block: bi, warm: true, round: r, rounds: it.warm.length, group: b.items.length,
+      name: it.name, kind: it.kind, target: x.target, hi: null, perSide: !!it.perSide, weight: x.weight || 0, load: loadOf(it), rest: warmRest(b, it),
+    })));
     for (let r = 0; r < b.rounds; r++) b.items.forEach((it, ii) => {
       const lastItem = ii === b.items.length - 1;
       steps.push({
@@ -214,8 +226,12 @@ export function toText(w) {
       const t = it.kind === 'time' ? `${it.target}s` : Array.isArray(it.target) ? it.target.join(',') : it.hi ? `${it.target}-${it.hi}` : it.target;
       return `${it.name} ${r ? `${r}x${t}` : it.kind === 'time' ? t : `${t} reps`}${it.perSide ? ' each side' : ''}${it.weight ? ` @ ${fmtW(it.weight)} lb` : ''}`;
     };
-    if (b.items.length > 1) { L.push(`${blockLabel(b)}, ${b.rounds} rounds, rest ${b.rest}s`); b.items.forEach((i, k) => L.push(`- ${line(i)}${i.rest !== undefined && k < b.items.length - 1 ? `, rest ${i.rest}s` : ''}`)); L.push(''); }
-    else L.push(`${line(b.items[0], b.rounds)}, rest ${b.rest}s`);
+    const warm = it => it.warm ? [`  Warm-up ${it.warm.map(x => `${x.target}${it.kind === 'time' ? 's' : ''}${x.weight ? ` @ ${fmtW(x.weight)} lb` : ''}`).join(', ')}${it.warmRest !== undefined ? `, rest ${it.warmRest}s` : ''}`] : [];
+    if (b.items.length > 1) {
+      L.push(`${blockLabel(b)}, ${b.rounds} rounds, rest ${b.rest}s`);
+      b.items.forEach((i, k) => L.push(`- ${line(i)}${i.rest !== undefined && k < b.items.length - 1 ? `, rest ${i.rest}s` : ''}`, ...warm(i)));
+      L.push('');
+    } else L.push(`${line(b.items[0], b.rounds)}, rest ${b.rest}s`, ...warm(b.items[0]));
   }
   return L.join('\n').trim();
 }
