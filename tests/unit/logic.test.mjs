@@ -110,3 +110,10 @@ test('bare weights in pasted text', () => {
   assert.deepEqual(i('Goblet squat 3 x 8 - 12'), ['Goblet squat', 3, 8, 12, undefined, 90]); assert.deepEqual(i('Goblet squat 3x12,10,8').slice(0, 5), ['Goblet squat', 3, [12, 10, 8], undefined, undefined]); assert.deepEqual(i('Goblet squat 4 sets of 8 - 37.5'), ['Goblet squat', 4, 8, undefined, 37.5, 90]);
   assert.equal(parseWorkoutText('Push\nbnech press 3x8')[0].blocks[0].items[0].typed, 'Bnech press');
 });
+import { lookOf, ICONS } from '../../docs/js/look.js';
+test('workout icons: from the name, from the exercises, or picked', () => {
+  const w = (name, ex = 'Plank 3x30s') => parseWorkoutText(`${name}\n${ex}`)[0], icon = x => lookOf(x).icon;
+  assert.deepEqual(['Push day', 'Pull', 'Leg day', 'Arms', 'Kettlebell fun', 'Monday'].map(n => icon(w(n))), ['push', 'pull', 'legs', 'arms', 'kb', 'core']);
+  assert.equal(icon(w('Push and pull', 'Goblet squat 3x10')), 'legs'); assert.equal(icon({ ...w('Push'), icon: 'trophy' }), 'trophy'); assert.equal(icon({ ...w('Push'), icon: 'constructor' }), 'push');
+  assert.equal(cleanWorkout({ ...w('Push'), icon: 'crown' }).icon, 'crown'); assert.equal(cleanWorkout({ ...w('Push'), icon: '<b>' }).icon, undefined);
+});

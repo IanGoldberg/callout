@@ -49,7 +49,7 @@ export function cleanWorkout(w) {
     return items.length ? { rounds: clampInt(b.rounds, 1, 20, 3), rest: clampInt(b.rest, 0, 900, 60), items } : null;
   }).filter(Boolean);
   if (!blocks.length) return null;
-  return { id: typeof w.id === 'string' ? w.id : uid(), name: (typeof w.name === 'string' && tidy(w.name) || 'Workout').slice(0, 60), blocks, ...(Number.isInteger(w.color) && w.color >= 0 && w.color < 8 ? { color: w.color } : {}), ...(w.note ? { note: String(w.note).slice(0, 300) } : {}) };
+  return { id: typeof w.id === 'string' ? w.id : uid(), name: (typeof w.name === 'string' && tidy(w.name) || 'Workout').slice(0, 60), blocks, ...(Number.isInteger(w.color) && w.color >= 0 && w.color < 8 ? { color: w.color } : {}), ...(typeof w.icon === 'string' && /^[a-z]{2,10}$/.test(w.icon) ? { icon: w.icon } : {}), ...(w.note ? { note: String(w.note).slice(0, 300) } : {}) };
 }
 
 /* ---------- Reading pasted text ---------- */
