@@ -3,6 +3,7 @@ import { html, useState, useEffect, useRef } from './preact.js';
 export { html, useState, useEffect, useRef };
 
 const P = {
+  search: 'M10.500 4.500a6 6 0 100 12 6 6 0 000-12zM15 15l5 5',
   moon: 'M19 14.500A7.500 7.500 0 019.500 5a7.500 7.500 0 109.500 9.500z', cal: 'M5 6h14v14H5zM5 10.500h14M9 3.500V8M15 3.500V8',
   fork: 'M7 3v6a2.500 2.500 0 005 0V3M9.500 3v18M17 21v-7h-2.500V8c0-3 1-5 2.500-5z', scan: 'M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9v6M11 9v6M13.500 9v6M16 9v6',
   note: 'M6 4h12v11l-5 5H6zM13 20v-5h5M9 8.500h6M9 12h4', flame: 'M12 3c1 4 5 5.500 5 10.500a5 5 0 01-10 0c0-2 1-3.500 2-4.500 0 2 1 3 2 3 1-2 0-6 1-9z', clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 7.500V12l3 2', back: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', x: 'M6 6l12 12M18 6L6 18', check: 'M5 12.5l4.5 4.5L19 7.5',

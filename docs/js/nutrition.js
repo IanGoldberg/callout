@@ -84,7 +84,7 @@ const num = (v, max) => Number.isFinite(+v) && +v >= 0 && +v <= max ? +v : 0;
 export function cleanFood(f) {
   if (!f || !str(f.name, 90)) return null;
   const portions = Array.isArray(f.portions) ? f.portions.filter(p => Array.isArray(p) && typeof p[0] === 'string' && num(p[1], 20000) > 0).slice(0, 8).map(p => [p[0].slice(0, 48), +p[1]]) : [];
-  return { key: str(f.key, 60) || `x${str(f.name, 40)}`, name: str(f.name, 90), kcal: num(f.kcal, 1000), p: num(f.p, 100), c: num(f.c, 100), f: num(f.f, 100), portions, ...(str(f.barcode, 20) ? { barcode: str(f.barcode, 20) } : {}), ...(str(f.say, 40) ? { say: str(f.say, 40) } : {}), ...(f.noGrams ? { noGrams: true } : {}) };
+  return { key: str(f.key, 200) || `x${str(f.name, 40)}`, name: str(f.name, 90), kcal: num(f.kcal, 1000), p: num(f.p, 100), c: num(f.c, 100), f: num(f.f, 100), portions, ...(str(f.barcode, 20) ? { barcode: str(f.barcode, 20) } : {}), ...(str(f.say, 40) ? { say: str(f.say, 40) } : {}), ...(f.noGrams ? { noGrams: true } : {}) };
 }
 export function cleanItem(x, inner) {
   if (!x || !str(x.name, 90)) return null;

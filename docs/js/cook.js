@@ -17,7 +17,7 @@ const bare = name => name.replace(/ \((raw|dry)\)$/, '');
 const planned = () => (db.cook?.mine || []).map(m => ({ food: m.food, say: [m.say || '', bare(m.food.name), ...(m.names || [])].filter(Boolean) }));
 function ears() {
   const common = new Map(list.names);
-  for (const f of db.foods) for (const n of [f.say, f.name]) if (n) common.set(n.toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ').trim(), f);
+  for (const f of db.foods) for (const n of [bare(f.name), f.say]) if (n) common.set(n.toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ').trim(), f);
   common.delete('');
   return vocabulary(planned(), common);
 }
@@ -130,6 +130,7 @@ export function CookPlan() {
     <section class="sec"><div class="head"><h2>Ingredients</h2><span class="soft">optional</span></div><p class="soft">Common foods work without a list. Adding yours first makes it better at hearing them.</p>
       ${mine.length ? html`<ul class="list">${mine.map(m => html`<li class="row"><span class="t"><b>${m.food.name}</b><span class="s">${m.food.kcal} cal, ${n0(m.food.p)} g protein in 100 g</span></span><${IconBtn} n="x" label=${`Remove ${m.food.name}`} onClick=${() => setCook({ ...db.cook, mine: mine.filter(x => x !== m) })} /></li>`)}</ul>` : null}
       <button class="btn" onClick=${() => setPick(true)}><${Icon} n="plus" />Add an ingredient</button></section>
+    <a class="note row" href="#/foods"><${Icon} n="star" /><span class="t"><b>My foods</b><span class="s">${db.foods.length ? `${db.foods.length} saved. It knows these too.` : 'Scan or search foods ahead of time'}</span></span><${Icon} n="right" /></a>
     <section class="sec"><h2>What to say</h2><ul class="note"><li><b>“200 grams of chicken breast”</b></li><li><b>“Two tablespoons of olive oil”</b></li><li><b>“Three eggs”</b></li><li><b>“Undo that”</b> or <b>“make that 150 grams”</b></li></ul></section>
     <div class="list"><${Toggle} title="Say it back" sub="Reads out each ingredient. It can't hear you while it talks." on=${db.settings.sayBack} onChange=${v => setting('sayBack', v)} /></div>
     <p class="soft small">Keep RepCheck open and your phone plugged in for long cooks. Music on this phone pauses while it listens. Nothing you say leaves your phone.</p>

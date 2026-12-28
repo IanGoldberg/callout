@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
-import { setFoods, list, searchFoods, toGrams } from '../../docs/js/foods.js';
+import { setFoods, list, searchFoods, sayFor, toGrams } from '../../docs/js/foods.js';
 import { vocabulary, understand, Listener, grammar } from '../../docs/js/kitchen.js';
 import { makeItem, measures, amountText, total, perServing, suggestGoals, proteinStreak, recent, dayKey, dayStart, shiftDay, cleanFood, cleanItem, cleanMeal } from '../../docs/js/nutrition.js';
 import { fromPackage, plainCode } from '../../docs/js/scan.js';
@@ -58,3 +58,5 @@ test('damaged saved data is dropped, good data survives', () => {
   const logged = cleanItem({ ...it, name: 'Meal', items: [it] }); assert.equal(logged.items.length, 1); assert.equal(cleanItem({ ...it, kcal: 'lots', p: -4 }).kcal, 0);
 });
 test('calendar shows days that only have food', () => { const now = new Date(2026, 5, 20).getTime(), m = months([], now, [{ at: new Date(2026, 3, 2, 9).getTime(), kcal: 1, p: 1, c: 0, f: 0 }]); const d = m.flatMap(x => x.days || []).filter(x => x.food); assert.equal(d.length, 1); assert.equal(d[0].n, 2); });
+test('a short name to say for a package', () => { for (const [n, s] of [['Fage Total 0% Greek Yogurt', 'greek yogurt'], ['Kirkland Signature Organic Peanut Butter', 'peanut butter'], ['Zzyx 3000', '']]) assert.equal(sayFor(n), s); });
+test('a saved food shows once in search', () => { const f = list.common.find(x => x.names[0] === 'banana'); assert.equal(searchFoods('banana', [{ ...f }]).filter(x => x.key === f.key).length, 1); });

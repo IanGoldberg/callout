@@ -12,7 +12,7 @@ const words = s => lower(s).replace(/[^a-z0-9%]+/g, ' ').trim().split(' ').filte
 const weighed = usda => /^(chicken|turkey|beef|pork|lamb|fish|crustaceans|mollusks|sausage)\b.*\braw\b/i.test(usda) ? ' (raw)' : /^(rice|quinoa|couscous|cereals|pasta|noodles|lentils)\b.*\b(raw|dry|uncooked)\b/i.test(usda) ? ' (dry)' : '';
 
 export function setFoods(data) {
-  list.foods = data.foods.map(([name, kcal, p, c, f, portions], i) => ({ key: `u${i}`, name, kcal, p, c, f, portions }));
+  list.foods = data.foods.map(([name, kcal, p, c, f, portions]) => ({ key: `u${name}`, name, kcal, p, c, f, portions }));
   list.common = data.common.map(([names, i]) => ({ ...list.foods[i], key: `c${names[0]}`, name: names[0][0].toUpperCase() + names[0].slice(1) + weighed(list.foods[i].name), usda: list.foods[i].name, names }));
   list.names = new Map(list.common.flatMap(f => f.names.map(n => [n, f])));
   for (const f of list.common) { const c = f.names.map(n => list.names.get(`cooked ${n}`)).find(Boolean); if (c) f.cooked = c; }
@@ -41,8 +41,16 @@ export function searchFoods(q, own = [], max = 40) {
   };
   const hits = [];
   for (const f of own) { const s = score(words(f.name), 30); if (s > 0) hits.push([s, f]); }
-  for (const { f, w, common } of list.search || []) { const s = score(w, common ? 12 : 0); if (s >= 0) hits.push([common && f.names.includes(lower(q).trim()) ? s + 20 : s, f]); }
+  const mine = new Set(own.map(f => f.key));
+  for (const { f, w, common } of list.search || []) { if (mine.has(f.key)) continue; const s = score(w, common ? 12 : 0); if (s >= 0) hits.push([common && f.names.includes(lower(q).trim()) ? s + 20 : s, f]); }
   return hits.sort((a, b) => b[0] - a[0]).slice(0, max).map(x => x[1]);
+}
+
+/** A short name to say for a package: "Fage Total Greek Yogurt" -> "greek yogurt". Empty when nothing in it is an everyday food. */
+export function sayFor(name) {
+  const w = lower(name).replace(/[^a-z' ]+/g, ' ').trim().split(/\s+/);
+  for (let n = Math.min(4, w.length); n; n--) for (let i = w.length - n; i >= 0; i--) { const t = w.slice(i, i + n).join(' '); if (list.names.has(t)) return t; }
+  return '';
 }
 
 const fraction = t => { const m = t.match(/^(\d+)\/(\d+)\s/); return m ? m[1] / m[2] : parseFloat(t) || 1; };

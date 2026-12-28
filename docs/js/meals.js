@@ -4,7 +4,7 @@ import { db, eat, putEaten, removeEaten, putFood, removeFood, putMeal, removeMea
 import { list, loadFoods } from './foods.js';
 import { vocabulary, understand } from './kitchen.js';
 import { dayKey, dayStart, shiftDay, total, scale, amountText, makeItem, perServing, suggestGoals, ACTIVITY, proteinStreak, recent } from './nutrition.js';
-import { AmountSheet, CustomFood, FoodPicker, FoodRow, Macros, n0, recentFoods, useFoodSearch } from './food-ui.js';
+import { AmountSheet, CustomFood, FoodPicker, FoodRow, Macros, n0, recentFoods, useFoodSearch, SaveFood, bank, inBank } from './food-ui.js';
 import { ScanSheet } from './scan.js';
 import { newCook } from './cook.js';
 import { Chart } from './chart.js';
@@ -34,7 +34,7 @@ export function Meals({ day }) {
     ${db.cook?.items.length ? html`<a class="note row" href="#/cook"><span class="t"><b>Meal in progress</b><span class="s">${db.cook.items.length} ${db.cook.items.length === 1 ? 'ingredient' : 'ingredients'} so far</span></span><${Icon} n="right" /></a>` : null}
     ${items.length ? html`<section class="sec"><ul class="list">${items.map(x => html`<li key=${x.id}><button class="row" onClick=${() => setOpen(x)}><span class="t"><b>${x.name}</b><span class="s num">${time(x.at)} · ${amountText(x)} · ${n0(x.kcal)} cal</span></span><span class="val num" aria-label=${`${n0(x.p)} grams of protein`}>${n0(x.p)} g</span></button></li>`)}</ul><button class="btn plain" onClick=${() => setSave(true)}>Save these as a meal</button></section>`
       : html`<p class="soft" style="text-align:center">Nothing logged ${k === today ? 'yet today' : 'on this day'}.</p>`}
-    <nav class="list" aria-label="More for meals">${[['/saved', 'Saved meals and foods', db.saved.length ? `${db.saved.length} saved` : 'One-tap meals and recipes'], ['/trends', 'Averages and weight', 'Your week at a glance'], ['/goals', 'Daily goals', g ? `${n0(g.p)} g protein, ${n0(g.kcal)} cal` : 'Not set']].map(([p, a, b]) => html`<a class="row" href=${`#${p}`}><span class="t"><b>${a}</b><span class="s num">${b}</span></span><${Icon} n="right" /></a>`)}</nav></main>
+    <nav class="list" aria-label="More for meals">${[['/foods', 'My foods', db.foods.length ? `${db.foods.length} saved for later` : 'Scan or search now, use while cooking'], ['/saved', 'Saved meals', db.saved.length ? `${db.saved.length} saved` : 'One-tap meals and recipes'], ['/trends', 'Averages and weight', 'Your week at a glance'], ['/goals', 'Daily goals', g ? `${n0(g.p)} g protein, ${n0(g.kcal)} cal` : 'Not set']].map(([p, a, b]) => html`<a class="row" href=${`#${p}`}><span class="t"><b>${a}</b><span class="s num">${b}</span></span><${Icon} n="right" /></a>`)}</nav></main>
     ${open && html`<${Entry} x=${open} onClose=${() => setOpen(null)} />`}
     ${save && html`<${Choose} title="Save as a meal" verb="Save meal" named items=${items} onClose=${() => setSave(false)} onDone=${(xs, name) => { putMeal({ id: uid(), name, servings: 1, items: xs.flatMap(x => x.items || [plain(x)]) }); setSave(false); toast('Saved to your meals'); }} />`}`;
 }
@@ -72,9 +72,10 @@ export function AddFood({ day }) {
     ${meals.length ? html`<section class="sec"><h2>Saved meals</h2><ul class="list">${meals.slice(0, q ? 10 : 5).map(m => { const s = perServing(m); return html`<li class="row"><a class="t" style="color:inherit;text-decoration:none" href=${`#/meal/${m.id}`}><b>${m.name}</b><span class="s num">${n0(s.kcal)} cal · ${n0(s.p)} g protein</span></a><button class="keep" aria-label=${`Add ${m.name}`} onClick=${async () => { await logMeal(m, k); toast(`${m.name} added`); go(home); }}>Add</button></li>`; })}</ul></section>` : null}
     ${q ? hits.length ? html`<section class="sec"><h2>Foods</h2><ul class="list">${hits.map(f => html`<${FoodRow} f=${f} onPick=${food => setSub({ food })} />`)}</ul></section>` : !said.length && html`<p class="soft">Nothing called “${q}”. Try a plainer name, scan it, or enter its label.</p>`
       : recentFoods().length ? html`<section class="sec"><h2>Recent</h2><ul class="list">${recentFoods().map(x => html`<li class="row"><button class="t" style="text-align:left" onClick=${() => setSub({ food: x.food })}><b>${x.name}</b><span class="s num">${amountText(x)} · ${n0(x.kcal)} cal</span></button><button class="keep" aria-label=${`Add ${amountText(x)} ${x.name}`} onClick=${() => add([plain(x)])}>Add</button></li>`)}</ul></section>` : null}</main>
-    ${sub?.food && html`<${AmountSheet} food=${sub.food} onClose=${() => setSub(null)} onSave=${it => add([it])} />`}
-    ${sub?.scan && html`<${ScanSheet} onClose=${() => setSub(null)} onFood=${async f => { if (!db.foods.some(x => x.key === f.key)) await putFood(f); setSub({ food: f }); }} onMissing=${barcode => setSub({ form: true, barcode })} />`}
-    ${sub?.form && html`<${CustomFood} barcode=${sub.barcode} name=${q} onClose=${() => setSub(null)} onSave=${food => setSub({ food })} />`}
+    ${sub?.food && html`<${AmountSheet} food=${sub.food} onClose=${() => setSub(null)} verb=${home === '/meals' ? 'Add to today' : 'Add to this day'} onSave=${async it => { if (sub.food.barcode && !inBank(sub.food)) await putFood(sub.food); add([it]); }} onLater=${sub.made || !inBank(sub.food) ? () => { if (sub.made) { setSub(null); toast('Saved to My foods'); } else { setSub(null); bank(sub.food, save => setSub({ save })); } } : null} kept=${!sub.made && inBank(sub.food)} />`}
+    ${sub?.save && html`<${SaveFood} food=${sub.save} onClose=${() => setSub(null)} onSave=${() => { setSub(null); toast('Saved to My foods'); }} />`}
+    ${sub?.scan && html`<${ScanSheet} onClose=${() => setSub(null)} onFood=${f => setSub({ food: f })} onMissing=${barcode => setSub({ form: true, barcode })} />`}
+    ${sub?.form && html`<${CustomFood} barcode=${sub.barcode} name=${q} onClose=${() => setSub(null)} onSave=${food => setSub({ food, made: true })} />`}
     ${sub?.copy && html`<${Choose} title="Copy from the day before" verb="Add these" items=${before} onClose=${() => setSub(null)} onDone=${xs => add(xs.map(({ id, at, ...x }) => x), xs.length > 1 ? `${xs.length} foods added` : null)} />`}`;
 }
 /** "3 eggs and 200 g rice" -> log entries. This is food on a plate, so meat and rice count as cooked. */
@@ -86,14 +87,27 @@ export function readSentence(q) {
 }
 
 export function Saved() {
-  const [paste, setPaste] = useState(false), [t, setT] = useState(''), [food, setFood] = useState(null);
+  const [paste, setPaste] = useState(false), [t, setT] = useState('');
   const take = async () => { const c = mealCodeIn(t), m = c && await decodeMeal(c); if (!m) return toast("That doesn't look like a RepCheck meal link"); await putMeal(m); setPaste(false); go(`/meal/${m.id}`); };
   return html`<main class="page sub"><${Up} /><h1>Saved meals</h1>
     ${db.saved.length ? html`<ul class="list">${[...db.saved].reverse().map(m => { const s = perServing(m); return html`<li><a class="row" href=${`#/meal/${m.id}`}><span class="t"><b>${m.name}</b><span class="s num">${n0(s.kcal)} cal · ${n0(s.p)} g protein${m.servings !== 1 ? ` · makes ${m.servings}` : ''}</span></span><${Icon} n="right" /></a></li>`; })}</ul>` : html`<p class="soft">Save a meal after cooking it, from a day you logged, or build one here.</p>`}
-    <div class="two"><button class="btn" onClick=${async () => { const id = uid(); await putMeal({ id, name: 'New meal', servings: 1, items: [] }); go(`/meal/${id}`); }}>Build one</button><button class="btn" onClick=${() => setPaste(true)}>Paste a link</button></div>
-    ${db.foods.length ? html`<section class="sec"><h2>Your foods</h2><ul class="list">${[...db.foods].reverse().map(f => html`<li><button class="row" onClick=${() => setFood(f)}><span class="t"><b>${f.name}</b><span class="s num">${f.barcode ? 'Scanned' : 'Entered by you'}${f.say ? ` · “${f.say}”` : ''}</span></span><${Icon} n="edit" /></button></li>`)}</ul></section>` : null}</main>
-    ${paste && html`<${Sheet} title="Paste a meal link" onClose=${() => setPaste(false)}><input class="text" aria-label="Meal link" placeholder="https://" value=${t} onInput=${e => setT(e.target.value)} /><button class="btn go" onClick=${take}>Add meal</button></${Sheet}>`}
-    ${food && html`<${CustomFood} edit=${food} onClose=${() => setFood(null)} onSave=${() => { setFood(null); toast('Saved'); }} />`}`;
+    <div class="two"><button class="btn" onClick=${async () => { const id = uid(); await putMeal({ id, name: 'New meal', servings: 1, items: [] }); go(`/meal/${id}`); }}>Build one</button><button class="btn" onClick=${() => setPaste(true)}>Paste a link</button></div></main>
+    ${paste && html`<${Sheet} title="Paste a meal link" onClose=${() => setPaste(false)}><input class="text" aria-label="Meal link" placeholder="https://" value=${t} onInput=${e => setT(e.target.value)} /><button class="btn go" onClick=${take}>Add meal</button></${Sheet}>`}`;
+}
+
+/** The foods you keep for later: scanned, searched or typed in. Nothing here counts as eaten. */
+export function MyFoods() {
+  const [sub, setSub] = useState(null), shut = () => setSub(null), saved = () => { shut(); toast('Saved to My foods'); }, own = f => f.key[0] === 'm' || f.barcode;
+  const take = f => { if (inBank(f)) { setSub({ edit: f }); return; } shut(); bank(f, save => setSub({ save })); };
+  useEffect(() => { loadFoods().catch(() => {}); }, []);
+  return html`<main class="page sub"><div class="bar"><${IconBtn} n="back" label="Back" onClick=${() => history.length > 1 ? history.back() : go('/meals')} /></div><div><h1>My foods</h1><p class="soft" style="margin-top:10px">Keep foods here for later. Nothing is logged until you add it to a day. While you cook, just say the name.</p></div>
+    <div class="quick three"><button onClick=${() => setSub({ scan: true })}><${Icon} n="scan" />Scan</button><button onClick=${() => setSub({ find: true })}><${Icon} n="search" />Search</button><button onClick=${() => setSub({ form: true })}><${Icon} n="edit" />Label</button></div>
+    ${db.foods.length ? html`<ul class="list">${[...db.foods].reverse().map(f => html`<li key=${f.key}><button class="row" onClick=${() => setSub({ edit: f })}><span class="t"><b>${f.name}</b><span class="s num">${f.say ? `Say “${f.say}” · ` : ''}${n0(f.kcal)} cal, ${n0(f.p)} g protein ${f.noGrams ? 'a serving' : 'in 100 g'}</span></span><${Icon} n="edit" /></button></li>`)}</ul>` : null}</main>
+    ${sub?.scan && html`<${ScanSheet} onClose=${shut} onFood=${take} onMissing=${barcode => setSub({ form: true, barcode })} />`}
+    ${sub?.find && html`<${FoodPicker} title="Add to My foods" fresh onClose=${shut} onPick=${take} />`}
+    ${sub?.form && html`<${CustomFood} barcode=${sub.barcode} onClose=${shut} onSave=${saved} />`}
+    ${sub?.save && html`<${SaveFood} food=${sub.save} onClose=${shut} onSave=${saved} />`}
+    ${sub?.edit && (own(sub.edit) ? html`<${CustomFood} edit=${sub.edit} onClose=${shut} onSave=${saved} />` : html`<${SaveFood} food=${sub.edit} onClose=${shut} onSave=${saved} />`)}`;
 }
 
 export function MealView({ id }) {

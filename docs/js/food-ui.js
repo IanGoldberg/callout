@@ -1,7 +1,7 @@
 // Pieces shared by the Meals tab and cooking mode: picking a food, choosing how much, and entering your own.
 import { html, useState, useEffect, useRef, Icon, Sheet, Stepper, SaveBar, toast } from './ui.js';
-import { db, putFood } from './store.js';
-import { list, loadFoods, searchFoods } from './foods.js';
+import { db, putFood, removeFood } from './store.js';
+import { list, loadFoods, searchFoods, sayFor } from './foods.js';
 import { measures, makeItem, keepFood } from './nutrition.js';
 import { ScanSheet } from './scan.js';
 import { uid } from './model.js';
@@ -17,7 +17,7 @@ export function recentFoods(max = 30) {
 }
 const stepFor = m => m.unit === 'g' ? 10 : m.unit === 'each' || m.per <= 20 ? 1 : 0.5;
 
-export function AmountSheet({ food, item, verb = 'Add', onSave, onClose, onDelete }) {
+export function AmountSheet({ food, item, verb = 'Add', onSave, onClose, onDelete, onLater, kept }) {
   const ms = measures(food), before = item || db.eaten.findLast(x => x.food?.key === food.key);
   const first = before && (ms.find(m => m.unit === before.unit) || (before.grams && before.amount ? { unit: before.unit, label: before.unit, per: before.grams / before.amount } : null));
   const [unit, setUnit] = useState((first || ms[0]).unit), all = first && !ms.includes(first) ? [first, ...ms] : ms, m = all.find(x => x.unit === unit);
@@ -29,6 +29,8 @@ export function AmountSheet({ food, item, verb = 'Add', onSave, onClose, onDelet
     <${Stepper} label=${`Amount, ${m.label}`} name="Amount" decimal step=${stepFor(m)} min=${0} max=${5000} value=${amount} onChange=${setAmount} />
     ${all.length > 1 && html`<div class="chips" role="group" aria-label="Measure in">${all.map(x => html`<button aria-pressed=${x.unit === unit} onClick=${() => swap(x.unit)}>${x.label}</button>`)}</div>`}
     <${Macros} m=${it} />
+    ${onLater && html`<button class="btn" onClick=${onLater}><${Icon} n="star" />Just save it for later</button>`}
+    ${kept && html`<p class="soft small">Already in My foods, ready for cooking.</p>`}
     ${onDelete && html`<button class="btn plain bad" onClick=${onDelete}>Delete</button>`}
     <${SaveBar} onClick=${() => amount > 0 ? onSave(it) : toast('Enter an amount first')}>${verb}</${SaveBar}></${Sheet}>`;
 }
@@ -51,7 +53,27 @@ export function CustomFood({ barcode, name = '', edit, onSave, onClose }) {
     ${F({ id: 'g', label: 'Serving size in grams (optional)', hint: 'Needed to log it by weight' })}
     <div class="two">${F({ id: 'kcal', label: 'Calories' })}${F({ id: 'p', label: 'Protein, g' })}${F({ id: 'c', label: 'Carbs, g' })}${F({ id: 'f', label: 'Fat, g' })}</div>
     ${F({ id: 'say', label: "What you'll call it while cooking (optional)", text: true, hint: 'Like “the red sauce”' })}
+    ${edit && html`<button class="btn plain bad" onClick=${() => { removeFood(edit.key); onClose(); toast('Removed from My foods'); }}>Remove from My foods</button>`}
     <${SaveBar} onClick=${() => ok ? save() : toast('Add a name and the calories')}>Save food</${SaveBar}></${Sheet}>`;
+}
+
+export const inBank = f => db.foods.some(x => x.key === f.key);
+/** Everyday foods are already heard by their own name, so they need no questions. */
+const everyday = f => f.key[0] === 'c';
+/** Keep a food in My foods without logging it. ask(food) opens SaveFood when it could use a short name. */
+export function bank(food, ask) {
+  if (!everyday(food)) return ask(food);
+  putFood(keepFood(food)); toast('Saved to My foods');
+}
+/** Save a food for later, with the name you'll say for it while cooking. */
+export function SaveFood({ food, onSave, onClose }) {
+  const had = inBank(food), [say, setSay] = useState(food.say ?? (had ? '' : sayFor(food.name))), typed = useRef(false);
+  useEffect(() => { if (!had && !food.say) loadFoods().then(() => { if (!typed.current) setSay(sayFor(food.name)); }).catch(() => {}); }, []);
+  const save = async () => { const f = keepFood(food), kept = say.trim() ? { ...f, say: say.trim() } : f; await putFood(kept); onSave(kept); };
+  return html`<${Sheet} title=${food.name} onClose=${onClose}><p class="soft">${food.noGrams ? 'In one serving' : 'In 100 grams'}</p><${Macros} m=${food} />
+    ${everyday(food) ? null : html`<label class="field">What you'll call it while cooking<input class="text" maxlength="40" placeholder="Like “greek yogurt”" value=${say} onInput=${e => { typed.current = true; setSay(e.target.value); }} /></label><p class="soft small">Use everyday words. Brand names are hard for it to hear.</p>`}
+    ${had && html`<button class="btn plain bad" onClick=${() => { removeFood(food.key); onClose(); toast('Removed from My foods'); }}>Remove from My foods</button>`}
+    <${SaveBar} onClick=${everyday(food) && had ? onClose : save}>${everyday(food) && had ? 'Done' : had ? 'Save' : 'Save to My foods'}</${SaveBar}></${Sheet}>`;
 }
 
 /** Search the food list, your own foods and packages. */
@@ -62,15 +84,18 @@ export function useFoodSearch(q) {
 }
 export const FoodRow = ({ f, onPick }) => html`<li><button class="row" onClick=${() => onPick(f)}><span class="t"><b>${f.name}</b><span class="s num">${f.noGrams ? `${n0(f.kcal)} cal, ${n0(f.p)} g protein a serving` : `${n0(f.kcal)} cal, ${n0(f.p)} g protein in 100 g`}</span></span><${Icon} n="plus" /></button></li>`;
 
-export function FoodPicker({ title, onPick, onClose, many }) {
+/** many: stay open to pick more. fresh: hide what's already in My foods and hand scans straight back. */
+export function FoodPicker({ title, onPick, onClose, many, fresh }) {
   const [q, setQ] = useState(''), [sub, setSub] = useState(null), box = useRef(), hits = useFoodSearch(q);
   const pick = f => { onPick(f); if (many) { toast(`${f.name} added`); setQ(''); setSub(null); } };
   useEffect(() => { box.current?.focus(); }, []);
-  if (sub?.scan) return html`<${ScanSheet} onClose=${() => setSub(null)} onFood=${async f => { if (!db.foods.some(x => x.key === f.key)) await putFood(f); pick(f); }} onMissing=${barcode => setSub({ barcode, form: true })} />`;
+  if (sub?.scan) return html`<${ScanSheet} onClose=${() => setSub(null)} onFood=${async f => { if (many && !inBank(f)) return setSub({ save: f }); if (!inBank(f)) await putFood(f); pick(f); }} onMissing=${barcode => setSub({ barcode, form: true })} />`;
+  if (sub?.save) return html`<${SaveFood} food=${sub.save} onClose=${() => setSub(null)} onSave=${pick} />`;
   if (sub?.form) return html`<${CustomFood} barcode=${sub.barcode} name=${q} onClose=${() => setSub(null)} onSave=${pick} />`;
-  const start = [...db.foods].reverse().concat(recentFoods(20).map(x => x.food).filter(f => !db.foods.some(y => y.key === f.key)));
+  const own = fresh ? [] : [...db.foods].reverse(), recent = recentFoods(20).map(x => x.food).filter(f => !inBank(f)), found = fresh ? hits.filter(f => !inBank(f)) : hits;
+  const List = (name, foods) => foods.length ? html`<section class="sec">${name && html`<h3>${name}</h3>`}<ul class="list">${foods.slice(0, 40).map(f => html`<${FoodRow} f=${f} onPick=${pick} />`)}</ul></section>` : null;
   return html`<${Sheet} title=${title} onClose=${onClose} tall><input ref=${box} class="text" type="search" aria-label="Search foods" placeholder="Search foods" value=${q} onInput=${e => setQ(e.target.value)} />
-    <div class="two"><button class="btn" onClick=${() => setSub({ scan: true })}><${Icon} n="scan" />Scan</button><button class="btn" onClick=${() => setSub({ form: true })}><${Icon} n="edit" />Enter label</button></div>
-    ${(q ? hits : start).length ? html`<ul class="list">${(q ? hits : start).slice(0, 40).map(f => html`<${FoodRow} f=${f} onPick=${pick} />`)}</ul>` : q ? html`<p class="soft">Nothing called “${q}”. Try a plainer name, or enter its label.</p>` : null}</${Sheet}>`;
+    ${!fresh && html`<div class="two"><button class="btn" onClick=${() => setSub({ scan: true })}><${Icon} n="scan" />Scan</button><button class="btn" onClick=${() => setSub({ form: true })}><${Icon} n="edit" />Enter label</button></div>`}
+    ${!q ? [List('My foods', own), List('Recent', recent)] : found.length ? List('', found) : html`<p class="soft">${fresh && hits.length ? 'Already in My foods.' : `Nothing called “${q}”. Try a plainer name, or enter its label.`}</p>`}</${Sheet}>`;
 }
 export { keepFood };

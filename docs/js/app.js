@@ -12,7 +12,7 @@ import { ExerciseNote, Editor, Paste, RestSheet, RestRow, restLabel, ALL_REST } 
 import { Chart } from './chart.js';
 import { Calendar } from './calendar.js';
 import { Tile, Glyph, lookOf } from './look.js';
-import { Meals, Entry, AddFood, Saved, MealView, GetMeal, Goals, Trends } from './meals.js';
+import { Meals, MyFoods, Entry, AddFood, Saved, MealView, GetMeal, Goals, Trends } from './meals.js';
 import { Schedule, PickDay, find, planOn, planned } from './schedule-ui.js';
 import { nextAfter, swapWorkout, dayName } from './schedule.js';
 import { dayKey, dayStart } from './nutrition.js';
@@ -211,7 +211,7 @@ function App() {
   if (cooking && db.cook) return html`<${CookScreen} /><${Toaster} />`;
   const [, a, b] = path.match(/^\/([a-z]*)\/?(.*)$/) || [, '', ''];
   let arg = b; try { arg = decodeURIComponent(b); } catch {}
-  const V = { '': Home, history: History, settings: Settings, new: EditView, cook: CookPlan, saved: Saved, schedule: Schedule, goals: Goals, trends: Trends };
+  const V = { '': Home, history: History, settings: Settings, new: EditView, cook: CookPlan, saved: Saved, foods: MyFoods, schedule: Schedule, goals: Goals, trends: Trends };
   const page = a === 'getmeal' ? html`<${GetMeal} code=${b} phone=${isPhone && !standalone()} />` : a === 'get' ? html`<${GetView} code=${b} />` : !db.settings.onboarded ? html`<${Welcome} />` : a === 'w' ? html`<${WorkoutView} key=${arg} id=${arg} />` : a === 'edit' ? html`<${EditView} key=${arg} id=${arg} />` : a === 'log' ? html`<${LogView} id=${arg} />` : a === 'meals' ? html`<${Meals} key=${arg} day=${arg} /><${Tabs} at="meals" />` : a === 'add' ? html`<${AddFood} key=${arg} day=${arg} />` : a === 'meal' ? html`<${MealView} key=${arg} id=${arg} />` : a === 'ex' ? html`<${ExerciseView} name=${arg} />` : V[a] ? h(V[a], { key: a }) : html`<${Missing} />`;
   return html`${page}${fresh && !a && html`<div class="toast" style="bottom:auto;top:calc(12px + var(--top));padding:6px 6px 6px 18px;display:flex;align-items:center;justify-content:space-between">A new version is ready<button style="min-height:44px;padding:0 16px;color:inherit;font-weight:700;text-decoration:underline" onClick=${() => fresh.postMessage('now')}>Update</button></div>`}<${Toaster} />`;
 }

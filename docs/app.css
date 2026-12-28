@@ -236,3 +236,4 @@ a.btn{color:inherit;text-decoration:none}a.btn.go{color:var(--on-go)}a.note.row{
 .sheet .sec .head{position:static;margin:0;padding:0}
 .week i.plan,.day.plan{background:none;box-shadow:inset 0 0 0 2px var(--c);color:var(--ink)}.week .now i.plan{box-shadow:inset 0 0 0 2px var(--ink)}.day.plan{line-height:1.1}.day.plan .i{width:18px;height:18px}.day.plan .i+.i{width:15px;height:15px}.day.plan.now{box-shadow:inset 0 0 0 2px var(--ink)}
 .next>.btn{align-self:stretch}.note.row>.i:first-child{flex:none}
+.quick.three{grid-template-columns:repeat(3,1fr)}
