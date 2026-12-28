@@ -293,6 +293,37 @@ export function findExercise(name) {
     || byKey.get(n.replace(/\bdb\b/g, 'dumbbell').replace(/\bkb\b/g, 'kettlebell')) || null;
 }
 
+/** Letters to add, drop, change or swap to get from a to b */
+function edits(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[a.length][b.length];
+}
+const vocab = new Set([...byKey.keys()].flatMap(k => k.split(' ')).flatMap(w => [w, `${w}s`]));
+/**
+ * The exercise a misspelled name most likely means, or null. Careful on purpose: words must line up one to one, start with
+ * the same letter, and a correctly spelled word is never changed, so "hack squat" does not become some other squat.
+ */
+export function guessExercise(name) {
+  if (findExercise(name)) return null;
+  const typed = norm(name || '').replace(/\bdb\b/g, 'dumbbell').replace(/\bkb\b/g, 'kettlebell').split(' '); let best = null, cost = 9, tie = false;
+  for (const [key, e] of byKey) {
+    const words = key.split(' '); if (words.length !== typed.length) continue;
+    let sum = 0;
+    for (const [i, w] of words.entries()) {
+      const t = typed[i]; if (t === w || t === `${w}s`) continue;
+      const n = vocab.has(t) || t[0] !== w[0] || t.length < 4 || w.length < 4 ? 9 : Math.min(edits(t, w), edits(t, `${w}s`));
+      sum += n <= (w.length >= 7 ? 2 : 1) ? n : 9;
+    }
+    if (sum < cost) { cost = sum; best = e; tie = false; } else if (sum === cost && e !== best) tie = true;
+  }
+  return cost < 9 && !tie ? best : null;
+}
+
 /** Search for the picker. Every typed word must appear in the name, an alias or a muscle. */
 export function searchExercises(q, equipment) {
   const words = norm(q || '').split(' ').filter(Boolean);

@@ -104,12 +104,14 @@ Superset, 3 rounds, rest 60s
 export function Paste({ onClose }) {
   const [t, setT] = useState(''), [found, setFound] = useState([]);
   useEffect(() => { let on = true; const c = codeIn(t); if (c) decode(c).then(w => on && setFound(w ? [w] : [])); else setFound(parseWorkoutText(t)); return () => { on = false; }; }, [t]);
-  const save = async () => { for (const w of [...found].reverse()) await putWorkout({ ...w, id: uid() }); onClose(); if (found.length === 1) go(`/w/${db.workouts[0].id}`); else toast(`${found.length} workouts added`); };
+  const keep = (wi, bi, ii) => setFound(f => f.map((w, a) => a !== wi ? w : { ...w, blocks: w.blocks.map((b, c) => c !== bi ? b : { ...b, items: b.items.map(({ typed, ...it }, d) => d !== ii ? { ...it, ...(typed ? { typed } : {}) } : { ...it, name: typed }) }) }));
+  const plain = w => ({ ...w, id: uid(), blocks: w.blocks.map(b => ({ ...b, items: b.items.map(({ typed, ...it }) => it) })) });
+  const save = async () => { for (const w of [...found].reverse()) await putWorkout(plain(w)); onClose(); if (found.length === 1) go(`/w/${db.workouts[0].id}`); else toast(`${found.length} workouts added`); };
   const clip = async () => { try { const x = await navigator.clipboard.readText(); if (x) setT(x); else toast('Nothing copied yet'); } catch { toast('Press and hold in the box, then tap Paste'); } };
   return html`<${Sheet} title="Paste a workout" onClose=${onClose} tall><p class="soft">Paste from your notes, or a RepCheck link someone sent you. One exercise per line.</p>
     <textarea aria-label="Workout text" placeholder=${EXAMPLE} value=${t} onInput=${e => setT(e.target.value)} autocapitalize="sentences" style="flex:none"></textarea>
     ${!t && html`<button class="btn" onClick=${clip}><${Icon} n="copy" />Paste from clipboard</button>`}
     ${t.trim() && !found.length ? html`<p class="chk" role="status">No exercises found yet. Try a line like “Goblet squat 3x10”.</p>` : null}
-    ${found.map(w => html`<section class="block"><div class="tag"><span>${w.name}</span><span>${w.blocks.length} ${w.blocks.length === 1 ? 'part' : 'parts'}</span></div>${w.blocks.map(b => b.items.map(it => html`<div class="row" style="min-height:56px"><span class="t"><b>${it.name}</b><span class="s num">${blockLabel(b) ? `${blockLabel(b)} · ` : ''}${describe(it, b.rounds)}${findExercise(it.name) ? '' : ' · your own exercise'}</span></span></div>`))}</section>`)}
+    ${found.map((w, wi) => html`<section class="block"><div class="tag"><span>${w.name}</span><span>${w.blocks.length} ${w.blocks.length === 1 ? 'part' : 'parts'}</span></div>${w.blocks.map((b, bi) => b.items.map((it, ii) => html`<div class="row" style="min-height:56px"><span class="t"><b>${it.name}</b><span class="s num">${blockLabel(b) ? `${blockLabel(b)} · ` : ''}${describe(it, b.rounds)}${findExercise(it.name) ? '' : ' · your own exercise'}</span>${it.typed && html`<span class="s fixed">Corrected from “${it.typed}”</span>`}</span>${it.typed && html`<button class="keep" aria-label=${`Keep mine: ${it.typed}`} onClick=${() => keep(wi, bi, ii)}>Keep mine</button>`}</div>`))}</section>`)}
     ${found.length ? html`<button class="btn go xl" style="flex:none" onClick=${save}>${found.length === 1 ? 'Add workout' : `Add ${found.length} workouts`}</button>` : null}</${Sheet}>`;
 }

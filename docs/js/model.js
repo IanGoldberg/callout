@@ -2,7 +2,7 @@
 // workout = { id, name, blocks: [{ rounds, rest, items: [item] }] }
 // item    = { name, kind: 'reps'|'time', target: number|number[], hi?, perSide?, weight? }
 // One item in a block is straight sets, two is a superset, three or more is a circuit.
-import { findExercise } from './library.js';
+import { findExercise, guessExercise } from './library.js';
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 export const TRANSITION = 10;
@@ -80,16 +80,19 @@ function parseLine(raw) {
 
   const setReps = (a, b) => {
     found.any = true; found.rounds = +a;
-    const m = b.trim();
+    const m = b.replace(/ /g, '');
     if (/[,/]/.test(m)) { found.target = m.split(/[,/]/).map(Number); if (found.target.length === 1) found.target = found.target[0]; }
     else if (m.includes('-')) { const [lo, hi] = m.split('-').map(Number); found.target = Math.min(lo, hi); found.hi = Math.max(lo, hi); }
     else found.target = +m;
+    // "3x10 - 50" and "3x10, 50" are ten reps with 50 pounds, not a range or a list
+    if (found.weight === undefined && found.hi > found.target * 2 && / - /.test(b)) { found.weight = found.hi; delete found.hi; }
+    if (found.weight === undefined && Array.isArray(found.target) && found.target.length === 2 && found.rounds > 2 && found.target[1] > found.target[0] * 2) [found.target, found.weight] = found.target;
   };
-  const N = '(\\d{1,3}(?: ?- ?\\d{1,3}|(?: ?[,/] ?\\d{1,3}\\b(?! ?(?:sets|x)))+)?)';
+  const N = '(\\d{1,3}(?: ?- ?\\d{1,3}(?!\\d|\\.\\d)|(?: ?[,/] ?\\d{1,3}\\b(?! ?(?:sets|x)))+)?)';
   const timed = m => { found.any = true; found.rounds = +m[1]; found.kind = 'time'; found.target = secs(m[2], m[3]); };
   take(new RegExp(`\\b(\\d{1,2}) ?(?:x|sets?(?: of| x|,)?|rounds?(?: of)?) ?${T}`, 'i'), timed)
-    || take(new RegExp(`\\b(\\d{1,2}) ?(?:x|\\*) ?${N}(?: ?reps?\\b)?`, 'i'), m => setReps(m[1], m[2].replace(/ /g, '')))
-    || take(new RegExp(`\\b(\\d{1,2}) ?(?:sets?|rounds?)(?: of|,| x|:)* ?${N}(?: ?reps?\\b)?`, 'i'), m => setReps(m[1], m[2].replace(/ /g, '')))
+    || take(new RegExp(`\\b(\\d{1,2}) ?(?:x|\\*) ?${N}(?: ?reps?\\b)?`, 'i'), m => setReps(m[1], m[2]))
+    || take(new RegExp(`\\b(\\d{1,2}) ?(?:sets?|rounds?)(?: of|,| x|:)* ?${N}(?: ?reps?\\b)?`, 'i'), m => setReps(m[1], m[2]))
     || take(/\b(\d{1,3}) reps?(?:,| x| for)? (\d{1,2}) (?:sets?|rounds?)\b/i, m => setReps(m[2], m[1]));
   if (!found.any) {
     take(/\b(\d{1,2}) ?(?:sets?|rounds?)\b/i, m => { found.any = true; found.rounds = +m[1]; });
@@ -101,6 +104,8 @@ function parseLine(raw) {
   } else if (found.target === undefined) {
     take(/\b(\d{1,3}) ?reps?\b/i, m => { found.target = +m[1]; });
   }
+  // A bare number right after the reps is the weight: "3x10-12 - 50"
+  if (found.target !== undefined && found.weight === undefined && found.kind !== 'time') take(/~[\s,:|-]+(\d{1,3}(?:\.\d+)?)(?=[\s,~-]*$)/, m => { found.weight = +m[1]; });
   if (/\b(amrap|to failure|max reps|failure)\b/i.test(s)) { found.any = true; s = s.replace(/\b(?:x ?)?(amrap|to failure|max reps|failure)\b/i, ' '); }
 
   // What is left is the name
@@ -138,7 +143,7 @@ export function parseWorkoutText(text) {
     if (!p.any && p.rest !== undefined && !/[a-z]{3}/i.test(p.name.replace(/between|sets?|all|exercises?|rounds?/gi, ''))) {
       const b = w?.blocks.at(-1); if (b) { b.rest = p.rest; delete b.items.at(-1)?.rest; } else defRest = p.rest; continue;
     }
-    if (!p.any && !findExercise(p.name)) {
+    if (!p.any && !findExercise(p.name) && !(w?.blocks.length && !blank && guessExercise(p.name))) {
       if (/^(warm[- ]?up|cool[- ]?down|main( set)?|finisher|accessor(y|ies)|strength|notes?)$/i.test(bare)) { group = null; continue; }
       const name = tidy(bare).slice(0, 60);
       if (/[a-z]/i.test(name) && name.split(' ').length <= 8) start(name);
@@ -147,7 +152,7 @@ export function parseWorkoutText(text) {
     if (!p.name) continue;
     if (!w) start();
     const names = p.name.split(/\s*(?:\+|&| superset(?:ted)? with | into )\s*/i).filter(Boolean);
-    const items = names.map(n => newItem(n, clean({
+    const items = names.map(n => ({ n, e: guessExercise(n) })).map(({ n, e }) => newItem(e?.name || n, clean({ typed: e ? tidy(n) : undefined,
       kind: p.kind, target: p.target, hi: p.hi, weight: p.weight || undefined, perSide: p.perSide || undefined,
     })));
     for (const it of items) if (it.kind === 'reps' && findExercise(it.name)?.kind === 'time' && p.target === undefined) it.kind = 'time';
@@ -162,7 +167,12 @@ export function parseWorkoutText(text) {
     lastTag = p.tag; blank = false;
   }
   for (const b of out.flatMap(x => x.blocks)) b.rest = b.items.at(-1)?.rest ?? b.rest;
-  return out.map(cleanWorkout).filter(Boolean);
+  // `typed` marks a corrected spelling, so the preview can show it. It is never saved.
+  return out.map(x => {
+    const src = x.blocks.filter(b => b.items.length), c = cleanWorkout(x);
+    c?.blocks.forEach((b, i) => b.items.forEach((it, j) => { if (src[i].items[j].typed) it.typed = src[i].items[j].typed; }));
+    return c;
+  }).filter(Boolean);
 }
 // In a group, a rest written beside an exercise belongs to that exercise; the last one sets the rest between rounds
 function setRestAfter(b, rest) { if (rest !== undefined) b.items.at(-1).rest = rest; }

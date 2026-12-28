@@ -201,3 +201,4 @@ textarea{min-height:210px;line-height:1.45;resize:vertical}input.text:focus,text
 @media (max-height:700px){.live .ring{width:auto;aspect-ratio:auto}.live .ring>svg{display:none}.live .ring .huge{font-size:16dvh}.live.restlog .ring{flex-direction:row;gap:18px}.live.restlog .ring .huge{font-size:13dvh}}
 .finish>svg.i{top:128px;right:-46px}
 @media (max-width:360px){.warm{padding:6px 8px 10px}.warm .step>div{grid-template-columns:44px minmax(0,1fr) 44px}.warm .step input{font-size:24px}}
+.row .s.fixed{color:var(--go-text);font-weight:600}.keep{min-height:44px;padding:0 12px;border-radius:12px;background:var(--sunk);font-weight:600;font-size:15px;flex:none}

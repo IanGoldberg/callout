@@ -98,3 +98,15 @@ test('calendar goes back to the very first workout', () => {
   assert.equal(m.length, 35); assert.equal(m[0].name, 'December 2026'); assert.equal(m[0].blanks, 1); assert.equal(m[0].days[27].sessions.length, 2); assert.ok(m[0].days[27].today && m[0].days[28].future); const f = m.at(-1); assert.equal(f.name, 'February 2024'); assert.equal(f.days.length, 29); assert.equal(f.days[28].sessions[0].id, 'a');
   assert.equal(months([], now).length, 1);
 });
+import { guessExercise, EXERCISES as EX } from '../../docs/js/library.js';
+test('typos in pasted names', () => {
+  for (const [t, n] of [['bnech press', 'Dumbbell bench press'], ['incline dumbel press', 'Incline dumbbell press'], ['Goblet sqaut', 'Goblet squat'], ['gobet squats', 'Goblet squat'], ['Lateral rasies', 'Lateral raise'], ['romanain deadlift', 'Romanian deadlift'], ['hip trust', 'Hip thrust'], ['DB bech press', 'Dumbbell bench press']]) assert.equal(guessExercise(t)?.name, n, t);
+  for (const t of ['Zottman curl', 'Hack squat', 'Leg press', 'Cable fly', 'Band row', 'Preacher curl', 'Landmine press', 'Box jump', 'Sled push', 'Battle ropes', 'Pec deck', 'Lat pulldown', 'Wall sit', 'Bear crawl', 'Leg extension', 'Chest dip', 'Tricep dip', 'Good girl', 'Full body', 'Wrist curl', 'Face pull', 'Pistol squat', 'Sissy squat', 'Nordic curl', 'Farmers walk']) { const g = guessExercise(t); assert.equal(g, null, `${t} became ${g?.name}`); }
+  for (const e of EX) assert.equal(guessExercise(e.name), null);
+});
+test('bare weights in pasted text', () => {
+  const i = t => { const b = parseWorkoutText(t)[0].blocks[0]; return [b.items[0].name, b.rounds, b.items[0].target, b.items[0].hi, b.items[0].weight, b.rest]; };
+  assert.deepEqual(i('DB bench press - 3 x 10-12 - 50'), ['Dumbbell bench press', 3, 10, 12, 50, 90]); assert.deepEqual(i('Goblet squat 3x10 - 50'), ['Goblet squat', 3, 10, undefined, 50, 90]); assert.deepEqual(i('Goblet squat 3x10, 45, rest 60s'), ['Goblet squat', 3, 10, undefined, 45, 60]);
+  assert.deepEqual(i('Goblet squat 3 x 8 - 12'), ['Goblet squat', 3, 8, 12, undefined, 90]); assert.deepEqual(i('Goblet squat 3x12,10,8').slice(0, 5), ['Goblet squat', 3, [12, 10, 8], undefined, undefined]); assert.deepEqual(i('Goblet squat 4 sets of 8 - 37.5'), ['Goblet squat', 4, 8, undefined, 37.5, 90]);
+  assert.equal(parseWorkoutText('Push\nbnech press 3x8')[0].blocks[0].items[0].typed, 'Bnech press');
+});

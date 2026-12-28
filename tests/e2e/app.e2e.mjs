@@ -78,6 +78,12 @@ run('warm-ups and a note, from the editor to the finish', async (p, page) => {
   await page.getByLabel('Workout plan').click(); await btn(page, 'End workout').click(); await page.locator('.sheet .btn.go').click(); await page.locator('.finish').waitFor(); assert.match(await page.textContent('.finish'), /Good work\..*Garage day.*1set.*1record/); const s = (await saved(p, 'sessions')).at(-1); assert.deepEqual(s.sets.map(x => !!x.warm), [true, false]);
 });
 
+run('paste with typos: corrected, shown, and yours can be kept', async (p, page) => {
+  await seed(p, { settings: tap.settings }); await page.getByLabel('Add a workout').click(); await page.getByText('Paste text or a link').click(); await page.getByLabel('Workout text').fill('Push\nbnech press 3x8 - 50\nincline dumbel press 3x10');
+  await page.getByText('Corrected from “Bnech press”').waitFor(); await page.getByRole('button', { name: 'Keep mine: Incline dumbel press' }).click(); await btn(page, 'Add workout').click(); await page.getByText('Start workout').waitFor();
+  assert.deepEqual((await saved(p, 'workouts'))[0].blocks.map(b => b.items[0]), [{ name: 'Dumbbell bench press', kind: 'reps', target: 8, weight: 50 }, { name: 'Incline dumbel press', kind: 'reps', target: 10 }]);
+});
+
 run('calendar shows every past workout', async (p, page) => {
   const old = { ...history(1)[0], id: 'old', start: new Date(2023, 4, 9, 18).getTime(), end: new Date(2023, 4, 9, 19).getTime() }; await seed(p, { ...tap, sessions: [old, ...history()] });
   await page.goto(p.site.url + '#/history'); await btn(page, 'Calendar').click(); while (await btn(page, 'Show earlier months').count()) await btn(page, 'Show earlier months').click();
