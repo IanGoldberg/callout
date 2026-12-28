@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Callout voice check</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;background:#0e1110;color:#f3f5f1;font:17px/1.45 -apple-system,system-ui,sans-serif;padding:max(24px,env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));max-width:520px;margin:auto}
+h1{font-size:28px;margin:0 0 8px}p{margin:0 0 14px;color:#b9c0b8}
+button{width:100%;min-height:60px;border:0;border-radius:16px;background:#c8f04b;color:#10140a;font:600 19px/1 inherit;font-family:inherit;margin:8px 0}
+button.q{background:#222725;color:#f3f5f1}
+#say{font-size:44px;font-weight:700;line-height:1.1;margin:28px 0 12px;min-height:98px}
+#heard{font-size:22px;min-height:34px;color:#c8f04b}
+#bar{height:8px;border-radius:4px;background:#222725;overflow:hidden;margin:20px 0}#bar i{display:block;height:100%;width:0;background:#c8f04b}
+pre{white-space:pre-wrap;background:#1a1e1c;border-radius:14px;padding:14px;font:14px/1.5 ui-monospace,monospace;color:#dfe4dc}
+</style></head><body>
+<h1>Voice check</h1>
+<div id="intro">
+<p>Takes about a minute. The coach asks what you lifted, you read the answer on screen out loud. Try it where you work out, with the headphones or speaker you'd normally use.</p>
+<p>Turn off silent mode first. Nothing you say leaves your phone.</p>
+<button id="go">Start</button><p id="msg"></p></div>
+<div id="test" hidden><p id="n"></p><div id="say"></div><div id="heard"></div><div id="bar"><i></i></div></div>
+<div id="res" hidden><h1 id="score"></h1><p>Copy this and send it back to me in the project.</p><pre id="rep"></pre><button id="copy">Copy result</button><button class="q" onclick="location.reload()">Run it again</button></div>
+<script type="module">
+import * as A from './js/audio.js';
+import * as L from './js/listen.js';
+import { parseResult, parseCommand } from './js/speech.js';
+const $ = i => document.getElementById(i), log = [], t0 = performance.now();
+const tests = [['35 for 10', 35, 10], ['20 for 12', 20, 12], ['50 for 8', 50, 8], ['27 and a half for 9', 27.5, 9], ['15 reps', 25, 15], ['100 for 5', 100, 5], ['Same', 25, 10], ['42 and a half for 6', 42.5, 6], ['Done', 'done'], ['Skip', 'skip']];
+const words = { '35 for 10': 'Thirty-five for ten', '20 for 12': 'Twenty for twelve', '50 for 8': 'Fifty for eight', '27 and a half for 9': 'Twenty-seven and a half for nine', '15 reps': 'Fifteen reps', '100 for 5': 'One hundred for five', '42 and a half for 6': 'Forty-two and a half for six' };
+window.addEventListener('error', e => log.push('error: ' + e.message));
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  try {
+    A.unlock();
+    $('msg').textContent = 'Allow the microphone when asked.';
+    await L.openMic();
+    $('msg').textContent = 'Downloading the voice engine (about 45 MB, one time)…';
+    const a = performance.now();
+    await Promise.all([L.load(), A.loadVoice('check')]);
+    log.push('engine ready in ' + ((performance.now() - a) / 1000).toFixed(1) + 's');
+    try { await navigator.wakeLock?.request('screen'); log.push('screen stays on: yes'); } catch (e) { log.push('screen stays on: no'); }
+    $('intro').hidden = true; $('test').hidden = false;
+    const meter = setInterval(() => $('bar').firstChild.style.width = Math.min(100, L.getLevel() * 600) + '%', 80);
+    let ok = 0;
+    for (const [i, t] of tests.entries()) {
+      $('n').textContent = `${i + 1} of ${tests.length}. Say this out loud:`; $('say').textContent = words[t[0]] || t[0]; $('heard').textContent = '';
+      L.mute(true); await A.say([typeof t[1] === 'number' ? 'Weight and reps?' : 'Go.']); await new Promise(r => setTimeout(r, 150)); L.mute(false);
+      const s = performance.now();
+      const heard = await new Promise(res => {
+        const to = setTimeout(() => res(null), 9000);
+        L.listen(typeof t[1] === 'number' ? 'answer' : t[1] === 'done' ? 'work' : 'rest', r => { $('heard').textContent = r.text; if (r.final) { clearTimeout(to); res(r.text); } });
+      });
+      let good = false, got = '-';
+      if (heard) { if (typeof t[1] === 'number') { const p = parseResult(heard, { weight: 25, reps: 10 }); got = p ? `${p.weight}x${p.reps}` : '?'; good = p && p.weight === t[1] && p.reps === t[2]; } else { got = parseCommand(heard); good = got === t[1]; } }
+      ok += good; if (good) A.beep('ok');
+      $('heard').textContent = good ? 'Got it' : heard ? `Heard “${heard}”` : "Didn't hear anything";
+      log.push(`${good ? 'ok ' : 'BAD'} ${t[0]} -> ${heard || 'nothing'} (${got}) ${((performance.now() - s) / 1000).toFixed(1)}s`);
+      await new Promise(r => setTimeout(r, 700));
+    }
+    clearInterval(meter); const track = 'mic closed'; L.closeMic();
+    $('test').hidden = true; $('res').hidden = false; $('score').textContent = `${ok} of ${tests.length} heard correctly`;
+    done(ok);
+  } catch (e) { log.push('failed: ' + e.name + ' ' + e.message); $('intro').hidden = true; $('test').hidden = true; $('res').hidden = false; $('score').textContent = "The check couldn't finish"; done(0); }
+};
+function done(ok) {
+  const v = navigator.userAgent.match(/(OS [\d_]+|Version\/[\d.]+|Chrome\/\d+)/g)?.join(' ');
+  $('rep').textContent = `${ok}/${tests.length} | ${v} | ${matchMedia('(display-mode: standalone)').matches ? 'home screen' : 'browser'}\n` + log.join('\n'); window.__done = true;
+}
+$('copy').onclick = async () => { await navigator.clipboard.writeText($('rep').textContent); $('copy').textContent = 'Copied'; };
+</script></body></html>

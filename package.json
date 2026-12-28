@@ -1,0 +1,1 @@
+{"name":"callout","private":true,"type":"module","scripts":{"test":"node --test tests/unit/","test:e2e":"node --test --test-concurrency=3 tests/e2e/","serve":"node tools/serve.mjs","build":"node tools/build-sw.mjs"},"devDependencies":{"playwright-core":"^1.55.0"}}
