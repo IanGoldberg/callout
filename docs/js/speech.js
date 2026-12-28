@@ -103,23 +103,80 @@ export function parseCommand(text) {
   return null;
 }
 
-const NUMBERS = [...Object.keys(UNIT), ...Object.keys(TEEN), ...Object.keys(TENS), 'hundred', 'oh', 'point', 'half', 'and a half'];
-const COMMON = [];
-{
-  // Whole phrases teach the recognizer the usual shape of an answer
-  const say = n => {
-    const t = Object.entries(TENS).find(([, v]) => v === Math.floor(n / 10) * 10)?.[0];
-    if (n < 10) return Object.keys(UNIT)[n];
-    if (n < 20) return Object.keys(TEEN)[n - 10];
-    return n % 10 ? `${t} ${Object.keys(UNIT)[n % 10]}` : t;
-  };
-  for (let w = 5; w <= 95; w += 5) for (const r of [5, 6, 8, 10, 12]) COMMON.push(`${say(w)} for ${say(r)}`);
-  for (let r = 1; r <= 30; r++) COMMON.push(`${say(r)} reps`, `for ${say(r)}`);
-  for (let w = 5; w <= 95; w += 5) COMMON.push(`${say(w)} pounds`, `one ${say(w)}`);
+/** 35 -> "thirty five", 27.5 -> "twenty seven and a half", 135 -> "one thirty five" */
+export function spell(n) {
+  const w = Math.floor(n);
+  const small = x => x < 10 ? Object.keys(UNIT)[x] : x < 20 ? Object.keys(TEEN)[x - 10]
+    : Object.keys(TENS)[Math.floor(x / 10) - 2] + (x % 10 ? ` ${Object.keys(UNIT)[x % 10]}` : '');
+  const h = Math.floor(w / 100), r = w % 100;
+  const t = h ? (r ? `${small(h)} ${r < 10 ? 'oh ' : ''}${small(r)}` : `${small(h)} hundred`) : small(w);
+  return n % 1 ? `${t} and a half` : t;
+}
+
+// Kettlebells and light dumbbells that are not multiples of 2.5
+const ODD_WEIGHTS = new Set([1, 2, 3, 4, 6, 7, 8, 9, 12, 16, 18, 24, 26, 28, 32, 36, 44, 53, 62, 97, 106]);
+
+const uniq = a => [...new Set(a)];
+const near = (n, step, k) => Array.from({ length: 2 * k + 1 }, (_, i) => n + (i - k) * step).filter(x => x > 0);
+
+/**
+ * The answers worth listening for. The recognizer learns which words follow which from this list,
+ * so it holds whole answers rather than loose words. Answers close to the plan are repeated to make them likelier.
+ */
+export function answerGrammar({ weight = 0, reps = 10, noWeight = false, only = null } = {}) {
+  const out = [], push = (t, times = 1) => { for (let i = 0; i < times; i++) out.push(t); };
+  const allReps = Array.from({ length: 30 }, (_, i) => i + 1);
+  for (const r of allReps) { push(spell(r)); push(r === 1 ? 'one rep' : `${spell(r)} reps`); }
+  for (const r of near(reps, 1, 4)) { push(spell(r), 2); push(`${spell(r)} reps`, 2); }
+  push('same', 4); push('same again', 2); push('same weight');
+  if (!noWeight) {
+    const weights = uniq([...Array.from({ length: 40 }, (_, i) => (i + 1) * 2.5), ...Array.from({ length: 20 }, (_, i) => 105 + i * 5), 8, 12, 16, 18, 24, 26, 28, 32, 35, 36, 44, 53, 62, 70]);
+    weights.forEach((w, i) => { for (const r of [5, 6, 8, 10, 12, 15].concat(1 + (i * 7) % 20)) push(`${spell(w)} for ${spell(r)}`); push(`${spell(w)} pounds`); push(spell(w)); });
+    for (const r of allReps) push(`five for ${spell(r)}`);
+    const likely = weight ? uniq([...near(weight, 5, 3), ...near(weight, 2.5, 3)]) : [];
+    for (const w of likely) { for (const r of near(reps, 1, 4)) push(`${spell(w)} for ${spell(r)}`, 2); push(`${spell(w)} pounds`, 2); push(spell(w), 2); }
+    for (const r of near(reps, 1, 3)) { push(`same for ${spell(r)}`); for (const w of likely.slice(0, 7)) push(`${spell(r)} at ${spell(w)}`); }
+    push('point five'); push('bodyweight');
+  }
+  push('skip'); push('pause'); push('repeat'); push('[unk]', 3);
+  return out;
+}
+
+/** The answer to "What weight?". Null when it was not a single believable weight. */
+export function parseWeight(text, ctx = {}) {
+  const t = tokenize(text), n = t.filter(x => x.n !== undefined);
+  if (t.some(x => x.k === 'same')) return ctx.weight || 0;
+  if (t.some(x => x.k === 'bodyweight')) return 0;
+  return n.length === 1 && !t.some(x => REP_WORDS.has(x.k)) && n[0].n > 0 && n[0].n <= 900 ? n[0].n : null;
+}
+
+/**
+ * Decide what to do with an answer: use it, or ask again.
+ * words = [{ word, conf }] from the recognizer; before = the last answer that was turned down.
+ * Returns { ok, result, need } where need is 'weight' when only the reps were heard.
+ */
+export function judge(text, words, ctx, before) {
+  const heard = text.replace(/\[unk\]/g, ' ').replace(/\s+/g, ' ').trim();
+  const no = why => ({ ok: false, why, result: null });
+  const nums = tokenize(heard).filter(x => x.n !== undefined).map(x => x.n);
+  if (nums.length > 2 && !(nums.length === 3 && nums[1] === 4)) return no('jumbled');
+  const result = parseResult(heard, ctx);
+  if (!result) return no('nothing');
+  // "for twelve": the weight in front was lost
+  if (/^(for|at|by|pounds|and|a|half|point)\b/.test(heard) && !ctx.noWeight) return { ok: false, why: 'cut', need: 'weight', result };
+  const again = before && before.weight === result.weight && before.reps === result.reps;
+  if (again) return { ok: true, result };
+  const conf = (words || []).filter(w => w.word !== '[unk]' && w.conf !== undefined).map(w => w.conf);
+  if (conf.length && Math.min(...conf) < 0.5) return { ...no('unsure'), result };
+  const w = result.weight, r = result.reps;
+  if (ctx.weight > 0 && w > 0 && (w > Math.max(ctx.weight * 1.75, ctx.weight + 10) || w < ctx.weight * 0.5)) return { ...no('unlikely weight'), result };
+  // Weights come in steps; 118 or 23 is almost always a mishearing
+  if (w > 0 && w !== ctx.weight && w % 2.5 && !ODD_WEIGHTS.has(w)) return { ...no('unlikely weight'), result };
+  if (ctx.reps > 0 && (r > Math.max(ctx.reps * 2.5, ctx.reps + 8) || r < ctx.reps * 0.35)) return { ...no('unlikely reps'), result };
+  return { ok: true, result };
 }
 
 export const GRAMMARS = {
-  answer: [...COMMON, ...NUMBERS, 'for', 'at', 'by', 'pounds', 'reps', 'same', 'same weight', 'same again', 'bodyweight', 'skip', 'pause', 'repeat', '[unk]'],
   work: ['done', "i'm done", 'finished', 'all done', 'pause', 'skip', 'repeat', '[unk]'],
   rest: ['ready', "i'm ready", 'go', 'start', 'next', 'skip', 'skip rest', 'pause', 'repeat', 'more rest', 'more time', 'fix that', 'change that', 'wrong', '[unk]'],
   paused: ['resume', 'continue', 'ready', 'go', '[unk]'],

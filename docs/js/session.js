@@ -5,7 +5,7 @@
 import { expand } from './model.js';
 import { bests, addBest, recordFor, suggest, lastTime } from './stats.js';
 import { num, dur } from './phrases.js';
-import { parseResult, parseCommand } from './speech.js';
+import { judge, parseWeight, parseCommand } from './speech.js';
 import { findExercise } from './library.js';
 
 const wait = (io, ms) => io.wait ? io.wait(ms) : new Promise(r => setTimeout(r, ms));
@@ -40,6 +40,11 @@ export class Session {
   remaining() { return this.s.len == null ? null : this.s.len - this.elapsed(); }
   /** Seconds a timed set lasts, both sides included */
   workLen(st = this.step) { return st.kind === 'time' ? st.target * (st.perSide ? 2 : 1) : this.settings.pace ? st.target * this.settings.pace * (st.perSide ? 2 : 1) : null; }
+  /** Which set of its exercise a log is: { n, of } */
+  setNumber(log) {
+    const steps = this.s.steps.filter(x => x.key === log.key);
+    return { n: (log.round ?? this.s.logs.filter(x => x.key === log.key).indexOf(log)) + 1, of: Math.max(steps[0]?.rounds || 1, (log.round ?? 0) + 1) };
+  }
   lastLog() { return this.s.logs.at(-1) || null; }
   setsLeft() { return Math.max(0, this.s.steps.length - this.s.i); }
 
@@ -133,7 +138,7 @@ export class Session {
     const log = {
       name: st.name, kind: st.kind, load: st.load, perSide: st.perSide, weight: st.load === 'bw' ? 0 : st.weight,
       reps: st.kind === 'reps' ? st.target : 0, secs: st.kind === 'time' ? (early ? Math.min(st.target, Math.max(1, Math.round(el / (st.perSide ? 2 : 1)))) : st.target) : el,
-      key: st.key, target: st.target, hi: st.hi, at: this.io.now(),
+      key: st.key, round: st.round, target: st.target, hi: st.hi, at: this.io.now(),
     };
     this.s.logs.push(log);
     this.s.i++;
@@ -146,14 +151,15 @@ export class Session {
 
   /* ---- asking for weight and reps ---- */
   async askFor(log, again) {
-    const t = this.token, a = this.ask = { log, tries: 0 };
+    const t = this.token, a = this.ask = { log, tries: 0, before: null, need: null, reps: null };
     this.changed();
     const live = () => this.ask === a && t === this.token;
     const ctx = () => ({ weight: log.weight, reps: log.reps, noWeight: log.load === 'bw' });
     await wait(this.io, again ? 0 : 250);
     if (!live()) return;
     let prompt = again ? 'Okay, what was it?' : log.load === 'bw' ? 'How many reps?' : 'Weight and reps?';
-    for (; a.tries < 2; a.tries++) {
+    // Silence is asked about twice, a doubtful answer up to three times
+    for (let quiet = 0; quiet < 2 && a.tries < 3; a.tries++) {
       await this.talk([prompt]);
       if (!live() || this.s.paused) return;
       const got = await this.hearAnswer(a, live, ctx(), a.tries ? 7000 : 9000);
@@ -165,7 +171,7 @@ export class Session {
         const words = [...(log.weight ? [num(log.weight), log.reps <= 60 && log.reps ? `for ${log.reps}` : ['for', num(log.reps)]] : [log.reps === 1 ? '1 rep' : log.reps <= 50 && log.reps ? `${log.reps} reps` : [...num(log.reps), 'reps']])];
         return this.afterLog(words, log);
       }
-      prompt = 'Sorry, one more time?';
+      if (a.said) { a.said = false; prompt = a.need === 'weight' ? 'What weight?' : 'Sorry, one more time?'; } else { quiet++; prompt = 'Sorry, one more time?'; }
     }
     this.giveUp();
     this.afterLog(["I'll put down the plan for now. You can fix it on screen."], log);
@@ -176,16 +182,24 @@ export class Session {
       let over = false;
       const end = v => { if (!over) { over = true; a.end = null; this.changed(); resolve(v); } };
       a.end = end; a.listening = true;
-      const ok = this.io.listen('answer', ({ text, final }) => {
+      const ok = this.io.listen('answer', ({ text, final, words }) => {
         if (over || !live()) return;
         a.heard = text; this.changed();
         if (!final) { a.extend = this.io.now(); return; }
-        const cmd = parseCommand(text), r = parseResult(text, ctx);
+        const cmd = parseCommand(text);
         if (cmd === 'pause') { this.pause(); return end('handled'); }
-        if (cmd === 'skip' && !r) { this.dropLog(a.log); return end('handled'); }
-        if (r) return end(r);
+        if (cmd === 'skip') { this.dropLog(a.log); return end('handled'); }
+        a.said = true;
         if (cmd === 'repeat') return end(null);
-      });
+        if (a.need === 'weight') {
+          const w = parseWeight(text, ctx);
+          if (w !== null) return end({ weight: w, reps: a.reps });
+        }
+        const v = judge(text, words, ctx, a.before);
+        if (v.ok) return end(v.result);
+        a.before = v.result; a.need = v.need || null; a.reps = v.need ? v.result.reps : null;
+        end(null);
+      }, ctx);
       if (!ok) return end(null);
       const from = this.io.now();
       const poll = async () => {
@@ -202,9 +216,19 @@ export class Session {
     this.afterLog(['Skipped.']);
   }
 
+  /** Change the rest after an exercise, for the set just done and the ones to come */
+  setRest(key, secs) {
+    for (const st of this.s.steps) if (st.key === key) st.rest = secs;
+    if (this.phase === 'rest' && !this.s.first && this.s.steps[this.s.i - 1]?.key === key) {
+      this.s.len = Math.max(secs, this.elapsed() + 3.2); this.fired.clear();
+    }
+    this.persist();
+  }
+
   /** Records and carrying the weight forward to the next sets of the same exercise */
   settle(log) {
-    for (const st of this.s.steps.slice(this.s.i)) if (st.key === log.key && st.name === log.name && log.weight) { st.weight = log.weight; st.why = null; }
+    const latest = this.s.logs.findLast(l => l.key === log.key) === log; // fixing an older set leaves the plan alone
+    if (latest) for (const st of this.s.steps.slice(this.s.i)) if (st.key === log.key && st.name === log.name && log.weight) { st.weight = log.weight; st.why = null; }
     this.scoreAll(); this.persist();
   }
   scoreLast() { this.scoreAll(); this.persist(); }

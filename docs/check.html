@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Callout voice check</title>
+<title>RepCheck voice check</title>
 <style>
 :root{color-scheme:dark}*{box-sizing:border-box}
 body{margin:0;background:#0e1110;color:#f3f5f1;font:17px/1.45 -apple-system,system-ui,sans-serif;padding:max(24px,env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));max-width:520px;margin:auto}
@@ -15,56 +15,117 @@ pre{white-space:pre-wrap;background:#1a1e1c;border-radius:14px;padding:14px;font
 </style></head><body>
 <h1>Voice check</h1>
 <div id="intro">
-<p>Takes about a minute. The coach asks what you lifted, you read the answer on screen out loud. Try it where you work out, with the headphones or speaker you'd normally use.</p>
-<p>Turn off silent mode first. Nothing you say leaves your phone.</p>
+<p>Takes about a minute. Read each answer out loud after the coach asks for it, in your normal voice. Try it where you work out, with the headphones or speaker you'd normally use.</p>
+<p>Turn off silent mode first. Nothing you say leaves your phone unless you choose to send it at the end.</p>
 <button id="go">Start</button><p id="msg"></p></div>
 <div id="test" hidden><p id="n"></p><div id="say"></div><div id="heard"></div><div id="bar"><i></i></div></div>
-<div id="res" hidden><h1 id="score"></h1><p>Copy this and send it back to me in the project.</p><pre id="rep"></pre><button id="copy">Copy result</button><button class="q" onclick="location.reload()">Run it again</button></div>
+<div id="res" hidden><h1 id="score"></h1><p>Copy this and send it back to me in the project.</p><pre id="rep"></pre><button id="copy">Copy result</button><button id="other" hidden></button><button class="q" id="rec">Share the recording</button><button class="q" onclick="location.reload()">Run it again</button><button class="q" onclick="location.href='./#/settings'">Back to the app</button></div>
 <script type="module">
 import * as A from './js/audio.js';
 import * as L from './js/listen.js';
-import { parseResult, parseCommand } from './js/speech.js';
-const $ = i => document.getElementById(i), log = [], t0 = performance.now();
-const tests = [['35 for 10', 35, 10], ['20 for 12', 20, 12], ['50 for 8', 50, 8], ['27 and a half for 9', 27.5, 9], ['15 reps', 25, 15], ['100 for 5', 100, 5], ['Same', 25, 10], ['42 and a half for 6', 42.5, 6], ['Done', 'done'], ['Skip', 'skip']];
-const words = { '35 for 10': 'Thirty-five for ten', '20 for 12': 'Twenty for twelve', '50 for 8': 'Fifty for eight', '27 and a half for 9': 'Twenty-seven and a half for nine', '15 reps': 'Fifteen reps', '100 for 5': 'One hundred for five', '42 and a half for 6': 'Forty-two and a half for six' };
+import { judge, parseWeight, parseCommand } from './js/speech.js';
+import { db, loadAll, setting } from './js/store.js';
+import { fetchVoice } from './js/runner.js';
+const $ = i => document.getElementById(i), wait = ms => new Promise(r => setTimeout(r, ms));
+// What to say, what it should become, and the plan the app would have at that point
+const tests = [
+  ['Thirty-five for ten', 35, 10, 30, 10], ['Twenty for twelve', 20, 12, 20, 12], ['Fifty for eight', 50, 8, 45, 8], ['Twenty-seven and a half for nine', 27.5, 9, 25, 10], ['Fifteen reps', 25, 15, 25, 12],
+  ['One hundred for five', 100, 5, 95, 5], ['Same', 25, 10, 25, 10], ['Forty-two and a half for six', 42.5, 6, 40, 8], ['Done', 'done'], ['Skip', 'skip'],
+];
+let log = [], sound = [], rate = 0, best = null, mic = 'natural';
 window.addEventListener('error', e => log.push('error: ' + e.message));
-$('go').onclick = async () => {
-  $('go').disabled = true;
+
+/** One question, listened to exactly the way a workout does it. */
+async function hear(prompt, which, plan, onText, show) {
+  L.mute(true); await A.say([prompt]); show?.();
+  const from = performance.now(); let peak = 0, floor = 1;
+  const watch = setInterval(() => { const v = L.getLevel(); peak = Math.max(peak, v); if (v) floor = Math.min(floor, v); }, 40);
+  const r = await new Promise(res => {
+    const to = setTimeout(() => res(null), 9000);
+    L.listen(which, x => { onText(x.text); if (x.final) { clearTimeout(to); res(x); } }, plan);
+    setTimeout(() => L.mute(false), 120);
+  });
+  clearInterval(watch); L.stopListening();
+  return { ...r, secs: (performance.now() - from) / 1000, peak, floor };
+}
+const conf = w => w?.length ? Math.min(...w.map(x => x.conf)).toFixed(2) : '-';
+
+async function check() {
+  let ok = 0, first = 0, wrong = 0;
+  for (const [i, [say, w, reps, planW, planR]] of tests.entries()) {
+    const number = typeof w === 'number', plan = number ? { weight: planW, reps: planR, noWeight: false } : null;
+    $('n').textContent = `${i + 1} of ${tests.length}`; $('say').textContent = 'Listen'; $('heard').textContent = '';
+    const show = () => { $('n').textContent = `${i + 1} of ${tests.length}. Now say:`; $('say').textContent = say; };
+    let prompt = number ? 'Weight and reps?' : 'Go.', before = null, need = null, keep = null, got = null, tries = 0, line = [];
+    while (!got && tries < 3) {
+      tries++;
+      const h = await hear(prompt, number ? 'answer' : w === 'done' ? 'work' : 'rest', plan, t => { $('heard').textContent = t; }, show);
+      line.push(`${h.text || 'nothing'} [${conf(h.words)}, ${h.secs.toFixed(1)}s, ${h.floor.toFixed(4)}-${h.peak.toFixed(3)}]`);
+      prompt = 'Sorry, one more time?';
+      if (!h.text) continue;
+      if (!number) { got = parseCommand(h.text); continue; }
+      if (need === 'weight') { const x = parseWeight(h.text, plan); if (x !== null) { got = `${x}x${keep}`; continue; } }
+      const v = judge(h.text, h.words, plan, before);
+      if (v.ok) got = `${v.result.weight}x${v.result.reps}`;
+      else { before = v.result; need = v.need || null; keep = need ? v.result.reps : null; if (need) prompt = 'What weight?'; line.push('(' + v.why + ')'); }
+    }
+    const good = got === (number ? `${w}x${reps}` : w);
+    ok += good; first += good && tries === 1; wrong += !good && !!got;
+    if (good) A.beep('ok');
+    $('heard').textContent = good ? 'Got it' : got ? `Heard ${got.replace('x', ' for ')}` : "Couldn't make it out";
+    log.push(`${good ? tries > 1 ? 'ok, asked again' : 'ok' : got ? 'WRONG' : 'MISSED'} | ${say} -> ${got || '-'} | ${line.join(' ')}`);
+    await wait(700);
+  }
+  return { ok, first, wrong };
+}
+
+async function go(kind) {
+  mic = kind; sound = []; log = []; $('res').hidden = true; $('intro').hidden = false; $('go').disabled = true;
+  let score = { ok: 0, first: 0, wrong: 0 }, meter = 0;
   try {
     A.unlock();
     $('msg').textContent = 'Allow the microphone when asked.';
-    await L.openMic();
-    $('msg').textContent = 'Downloading the voice engine (about 45 MB, one time)…';
+    await loadAll(); await L.openMic(kind);
+    $('msg').textContent = 'Getting the voice engine ready (45 MB the first time)…';
     const a = performance.now();
-    await Promise.all([L.load(), A.loadVoice('nora')]);
-    log.push('engine ready in ' + ((performance.now() - a) / 1000).toFixed(1) + 's');
-    try { await navigator.wakeLock?.request('screen'); log.push('screen stays on: yes'); } catch (e) { log.push('screen stays on: no'); }
+    await fetchVoice(p => { $('msg').textContent = `Getting the voice engine ready, ${Math.round(p * 100)}%`; });
+    await Promise.all([L.load(), A.loadVoice(db.settings.coach)]);
+    const m = L.micInfo(); rate = m.rate;
+    log.push(`mic ${kind}, ${m.sampleRate || '?'}/${m.rate} Hz, echo ${m.echoCancellation}, noise ${m.noiseSuppression}, gain ${m.autoGainControl}, ready in ${((performance.now() - a) / 1000).toFixed(1)}s`);
+    try { await navigator.wakeLock?.request('screen'); } catch (e) { log.push('screen may turn off'); }
+    L.onSound(d => sound.push(d));
     $('intro').hidden = true; $('test').hidden = false;
-    const meter = setInterval(() => $('bar').firstChild.style.width = Math.min(100, L.getLevel() * 600) + '%', 80);
-    let ok = 0;
-    for (const [i, t] of tests.entries()) {
-      $('n').textContent = `${i + 1} of ${tests.length}. Say this out loud:`; $('say').textContent = words[t[0]] || t[0]; $('heard').textContent = '';
-      L.mute(true); await A.say([typeof t[1] === 'number' ? 'Weight and reps?' : 'Go.']); await new Promise(r => setTimeout(r, 150)); L.mute(false);
-      const s = performance.now();
-      const heard = await new Promise(res => {
-        const to = setTimeout(() => res(null), 9000);
-        L.listen(typeof t[1] === 'number' ? 'answer' : t[1] === 'done' ? 'work' : 'rest', r => { $('heard').textContent = r.text; if (r.final) { clearTimeout(to); res(r.text); } });
-      });
-      let good = false, got = '-';
-      if (heard) { if (typeof t[1] === 'number') { const p = parseResult(heard, { weight: 25, reps: 10 }); got = p ? `${p.weight}x${p.reps}` : '?'; good = p && p.weight === t[1] && p.reps === t[2]; } else { got = parseCommand(heard); good = got === t[1]; } }
-      ok += good; if (good) A.beep('ok');
-      $('heard').textContent = good ? 'Got it' : heard ? `Heard “${heard}”` : "Didn't hear anything";
-      log.push(`${good ? 'ok ' : 'BAD'} ${t[0]} -> ${heard || 'nothing'} (${got}) ${((performance.now() - s) / 1000).toFixed(1)}s`);
-      await new Promise(r => setTimeout(r, 700));
-    }
-    clearInterval(meter); const track = 'mic closed'; L.closeMic();
-    $('test').hidden = true; $('res').hidden = false; $('score').textContent = `${ok} of ${tests.length} heard correctly`;
-    done(ok);
-  } catch (e) { log.push('failed: ' + e.name + ' ' + e.message); $('intro').hidden = true; $('test').hidden = true; $('res').hidden = false; $('score').textContent = "The check couldn't finish"; done(0); }
-};
-function done(ok) {
-  const v = navigator.userAgent.match(/(OS [\d_]+|Version\/[\d.]+|Chrome\/\d+)/g)?.join(' ');
-  $('rep').textContent = `${ok}/${tests.length} | ${v} | ${matchMedia('(display-mode: standalone)').matches ? 'home screen' : 'browser'}\n` + log.join('\n'); window.__done = true;
+    meter = setInterval(() => $('bar').firstChild.style.width = Math.min(100, L.getLevel() * 600) + '%', 80);
+    score = await check();
+  } catch (e) { log.push('failed: ' + e.name + ' ' + e.message); score = null; }
+  clearInterval(meter); L.onSound(null); L.closeMic(); await report(score);
 }
+
+async function report(score) {
+  $('test').hidden = $('intro').hidden = true; $('res').hidden = false;
+  $('score').textContent = score ? `${score.ok} of ${tests.length} right` : "The check couldn't finish";
+  const v = navigator.userAgent.match(/(OS [\d_]+|Version\/[\d.]+|Chrome\/\d+)/g)?.join(' ');
+  const text = `${score ? `${score.ok}/${tests.length}, first try ${score.first}, wrong ${score.wrong}` : 'stopped'} | ${v} | ${matchMedia('(display-mode: standalone)').matches ? 'home screen' : 'browser'}\n${log.join('\n')}`;
+  $('rep').textContent = best ? `${best.text}\n\n${text}` : text;
+  const points = s => s ? s.ok * 2 + s.first - s.wrong * 2 : -1;
+  if (best) {
+    const winner = points(score) > points(best.score) ? mic : best.mic;
+    await setting('mic', winner); $('other').hidden = true;
+    $('score').textContent += winner === mic ? '. This microphone mode works better, so the app will use it.' : '. The first microphone mode works better, so the app will keep it.';
+  } else if (score && score.first < tests.length - 1) { $('other').hidden = false; $('other').textContent = 'Try the other microphone mode'; }
+  if (score) best ||= { score, mic, text };
+  $('rec').hidden = !sound.length; window.__done = true;
+}
+$('go').onclick = () => go('natural');
+$('other').onclick = () => go('processed');
 $('copy').onclick = async () => { await navigator.clipboard.writeText($('rep').textContent); $('copy').textContent = 'Copied'; };
+$('rec').onclick = async () => {
+  const step = rate >= 32000 ? Math.round(rate / 16000) : 1, n = sound.reduce((a, b) => a + b.length, 0), out = new Int16Array(Math.floor(n / step));
+  let k = 0, sum = 0, c = 0;
+  for (const d of sound) for (const x of d) { sum += x; if (++c === step) { out[k++] = Math.max(-1, Math.min(1, sum / step)) * 32767; sum = c = 0; } }
+  const h = new DataView(new ArrayBuffer(44)), str = (o, t) => [...t].forEach((x, i) => h.setUint8(o + i, x.charCodeAt(0))), hz = Math.round(rate / step), size = out.length * 2;
+  str(0, 'RIFF'); h.setUint32(4, 36 + size, true); str(8, 'WAVEfmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, hz, true); h.setUint32(28, hz * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); str(36, 'data'); h.setUint32(40, size, true);
+  const file = new File([h.buffer, out.buffer], 'voice-check.wav', { type: 'audio/wav' });
+  try { if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] }); else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); } } catch { /* closed without sending */ }
+};
 </script></body></html>

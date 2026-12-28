@@ -38,10 +38,12 @@ export function cleanWorkout(w) {
       const out = { name: tidy(i.name).slice(0, 60), kind, target: Array.isArray(i.target) && i.target.length ? i.target.slice(0, 20).map(one) : one(i.target) };
       if (i.hi && !Array.isArray(out.target) && one(i.hi) > out.target) out.hi = one(i.hi);
       if (i.perSide) out.perSide = true;
+      if (Number.isFinite(i.rest)) out.rest = clampInt(i.rest, 0, 900, TRANSITION);
       const wt = Number(i.weight); if (wt > 0 && wt < 1000) out.weight = Math.round(wt * 4) / 4;
       if (['pair', 'one', 'bw'].includes(i.load)) out.load = i.load;
       return out;
     }).filter(Boolean);
+    if (items.length) delete items.at(-1).rest; // the block's rest follows the last one
     return items.length ? { rounds: clampInt(b.rounds, 1, 20, 3), rest: clampInt(b.rest, 0, 900, 60), items } : null;
   }).filter(Boolean);
   if (!blocks.length) return null;
@@ -53,7 +55,7 @@ const secs = (n, u) => Math.round(parseFloat(n) * (/^m/i.test(u || '') ? 60 : 1)
 const T = '(\\d+(?:\\.\\d+)?)\\s*(seconds?|secs?|s|minutes?|mins?|m)\\b';
 
 // "Lateral raise 12" is a set of 12; "Day 2" and "Garage 20" are titles
-const trailingOk = s => /^ [-*•]/.test(s) || !!findExercise(s.replace(/[\d\s-]+$/, ''));
+const trailingOk = s => /^ [-*•]/.test(s) || !!findExercise(s.replace(/[\d\s,~-]+$/, ''));
 
 function parseLine(raw) {
   let s = ` ${raw} `.replace(/[×✕]/g, 'x').replace(/[–—]/g, '-').replace(/\s+/g, ' ');
@@ -92,7 +94,7 @@ function parseLine(raw) {
     take(new RegExp(T, 'i'), m => { found.any = true; found.kind = 'time'; found.target = secs(m[1], m[2]); })
       || take(/\b(?:x ?)?(\d{1,3})(?: ?- ?(\d{1,3}))? ?(?:reps?|x)\b/i, m => { found.any = true; found.target = +m[1]; if (m[2]) found.hi = +m[2]; })
       || take(/\bx ?(\d{1,3})\b/i, m => { found.any = true; found.target = +m[1]; })
-      || (trailingOk(s) && take(/ (\d{1,3})(?: ?- ?(\d{1,3}))? *$/, m => { found.any = true; found.target = +m[1]; if (m[2]) found.hi = +m[2]; }))
+      || (trailingOk(s) && take(/ (\d{1,3})(?: ?- ?(\d{1,3}))?[ ,~]*$/, m => { found.any = true; found.target = +m[1]; if (m[2]) found.hi = +m[2]; }))
       || take(/^ (?:[-*•] ?)?(\d{1,3}) (?=[a-z])/i, m => { found.any = true; found.target = +m[1]; });
   } else if (found.target === undefined) {
     take(/\b(\d{1,3}) ?reps?\b/i, m => { found.target = +m[1]; });
@@ -129,7 +131,7 @@ export function parseWorkoutText(text) {
     }
     const p = parseLine(bare);
     if (!p.any && p.rest !== undefined && !/[a-z]{3}/i.test(p.name.replace(/between|sets?|all|exercises?|rounds?/gi, ''))) {
-      const b = w?.blocks.at(-1); if (b) b.rest = p.rest; else defRest = p.rest; continue;
+      const b = w?.blocks.at(-1); if (b) { b.rest = p.rest; delete b.items.at(-1)?.rest; } else defRest = p.rest; continue;
     }
     if (!p.any && !findExercise(p.name)) {
       if (/^(warm[- ]?up|cool[- ]?down|main( set)?|finisher|accessor(y|ies)|strength|notes?)$/i.test(bare)) { group = null; continue; }
@@ -146,20 +148,32 @@ export function parseWorkoutText(text) {
     for (const it of items) if (it.kind === 'reps' && findExercise(it.name)?.kind === 'time' && p.target === undefined) it.kind = 'time';
     if (group) {
       if (p.rounds && !group.fixed) { group.rounds = p.rounds; group.fixed = true; }
-      if (p.rest !== undefined) group.rest = p.rest;
-      group.items.push(...items);
+      group.items.push(...items); setRestAfter(group, p.rest);
     } else if (p.tag && p.tag === lastTag && w.blocks.length) {
-      const b = w.blocks.at(-1); b.items.push(...items); if (p.rest !== undefined) b.rest = p.rest;
+      const b = w.blocks.at(-1); keepRest(b); b.items.push(...items); setRestAfter(b, p.rest);
     } else {
-      w.blocks.push({ rounds: p.rounds || (Array.isArray(p.target) ? p.target.length : 3), rest: p.rest ?? defRest ?? 90, items });
+      w.blocks.push({ rounds: p.rounds || (Array.isArray(p.target) ? p.target.length : 3), rest: p.rest ?? defRest ?? 90, items, said: p.rest !== undefined });
     }
     lastTag = p.tag; blank = false;
   }
+  for (const b of out.flatMap(x => x.blocks)) b.rest = b.items.at(-1)?.rest ?? b.rest;
   return out.map(cleanWorkout).filter(Boolean);
 }
+// In a group, a rest written beside an exercise belongs to that exercise; the last one sets the rest between rounds
+function setRestAfter(b, rest) { if (rest !== undefined) b.items.at(-1).rest = rest; }
+function keepRest(b) { if (b.items.length === 1 && b.said) b.items[0].rest = b.rest; }
 const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
 /* ---------- Steps, time, words ---------- */
+/** Rest between two exercises of a superset or circuit */
+export const switchRest = (b, it) => it.rest ?? Math.min(TRANSITION, b.rest || TRANSITION);
+/** A copy of the workout with a new rest after one exercise. key = "block.item" */
+export function withRest(w, key, secs) {
+  const [bi, ii] = key.split('.').map(Number);
+  return { ...w, blocks: w.blocks.map((b, i) => i !== bi ? b : ii >= b.items.length - 1 ? { ...b, rest: secs } : { ...b, items: b.items.map((it, j) => j === ii ? { ...it, rest: secs } : it) }) };
+}
+/** The same rest after every exercise */
+export const withAllRest = (w, secs) => ({ ...w, blocks: w.blocks.map(b => ({ ...b, rest: secs, items: b.items.map(({ rest, ...it }) => it) })) });
 /** Every set in order. rest = seconds after it. */
 export function expand(workout) {
   const steps = [];
@@ -169,7 +183,7 @@ export function expand(workout) {
       steps.push({
         key: `${bi}.${ii}`, block: bi, round: r, rounds: b.rounds, group: b.items.length,
         name: it.name, kind: it.kind, target: targetAt(it, r), hi: it.hi || null, perSide: !!it.perSide,
-        weight: it.weight || 0, load: loadOf(it), rest: lastItem ? b.rest : Math.min(TRANSITION, b.rest || TRANSITION),
+        weight: it.weight || 0, load: loadOf(it), rest: lastItem ? b.rest : switchRest(b, it),
       });
     });
   });
@@ -200,7 +214,7 @@ export function toText(w) {
       const t = it.kind === 'time' ? `${it.target}s` : Array.isArray(it.target) ? it.target.join(',') : it.hi ? `${it.target}-${it.hi}` : it.target;
       return `${it.name} ${r ? `${r}x${t}` : it.kind === 'time' ? t : `${t} reps`}${it.perSide ? ' each side' : ''}${it.weight ? ` @ ${fmtW(it.weight)} lb` : ''}`;
     };
-    if (b.items.length > 1) { L.push(`${blockLabel(b)}, ${b.rounds} rounds, rest ${b.rest}s`); b.items.forEach(i => L.push(`- ${line(i)}`)); L.push(''); }
+    if (b.items.length > 1) { L.push(`${blockLabel(b)}, ${b.rounds} rounds, rest ${b.rest}s`); b.items.forEach((i, k) => L.push(`- ${line(i)}${i.rest !== undefined && k < b.items.length - 1 ? `, rest ${i.rest}s` : ''}`)); L.push(''); }
     else L.push(`${line(b.items[0], b.rounds)}, rest ${b.rest}s`);
   }
   return L.join('\n').trim();

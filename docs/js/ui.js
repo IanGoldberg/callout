@@ -3,7 +3,7 @@ import { html, useState, useEffect, useRef } from './preact.js';
 export { html, useState, useEffect, useRef };
 
 const P = {
-  back: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', x: 'M6 6l12 12M18 6L6 18', check: 'M5 12.5l4.5 4.5L19 7.5',
+  clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 7.500V12l3 2', back: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', x: 'M6 6l12 12M18 6L6 18', check: 'M5 12.5l4.5 4.5L19 7.5',
   up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', play: 'M8 5l11 7-11 7z', pause: 'M9 5v14M15 5v14', share: 'M12 15V4M8 7.5L12 3.5l4 4M6 12v7.5h12V12',
   more: 'M5 12h.01M12 12h.01M19 12h.01', dumb: 'M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12', chart: 'M5 19V11M12 19V5M19 19v-6', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
   mic: 'M12 4a2.5 2.5 0 00-2.5 2.5v5a2.5 2.5 0 005 0v-5A2.5 2.5 0 0012 4zM6 11.5a6 6 0 0012 0M12 17.5V21', trash: 'M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7', list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',

@@ -32,7 +32,7 @@ export async function fakeMic(p) {
     navigator.mediaDevices.getUserMedia = async () => { ac ||= new AudioContext(); await ac.resume(); dest = ac.createMediaStreamDestination(); const o = ac.createConstantSource(); o.offset.value = 0; o.connect(dest); o.start(); return dest.stream; };
     window.speak = async b64 => { const b = await ac.decodeAudioData(Uint8Array.from(atob(b64), c => c.charCodeAt(0)).buffer); const s = ac.createBufferSource(); s.buffer = b; s.connect(dest); s.start(); return b.duration; };
   });
-  return name => p.page.evaluate(b => window.speak(b), fs.readFileSync(new URL(`./fixtures/${name}.wav`, import.meta.url)).toString('base64'));
+  return name => p.page.evaluate(b => window.speak(b), fs.readFileSync(name.startsWith('/') ? name : new URL(`./fixtures/${name}.wav`, import.meta.url)).toString('base64'));
 }
 
 export const DAY = 864e5;

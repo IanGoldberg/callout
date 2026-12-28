@@ -34,12 +34,12 @@ async function keepAwake() { try { if (!lock || lock.released) lock = await navi
 A.onSpeaking(on => {
   if (!L) return;
   clearTimeout(ambientBeeps);
-  if (on) L.mute(true); else ambientBeeps = setTimeout(() => !A.isSpeaking() && L.mute(false), 180);
+  if (on) L.mute(true); else ambientBeeps = setTimeout(() => !A.isSpeaking() && L.mute(false), 120);
 });
 
 const io = {
   now: () => Date.now(), say: p => A.say(p), hush: () => A.hush(), speaking: () => A.isSpeaking(), beep: k => A.beep(k),
-  listen: (g, cb) => { mode = g; return !!L?.micLive() && L.listen(g, r => { try { cb(r); } catch (e) { console.error(e); } }); },
+  listen: (g, cb, expected) => { mode = g; return !!L?.micLive() && L.listen(g, r => { try { cb(r); } catch (e) { console.error(e); } }, expected); },
   unlisten: () => { mode = null; L?.stopListening(); },
   save: s => setActive(structuredClone(s)), change: () => tell(), done: () => queueMicrotask(finish),
 };
@@ -58,7 +58,7 @@ export async function start({ workout, saved, tapOnly }) {
     try {
       L = await import('./listen.js');
       if (!L.supported()) throw new Error('unsupported');
-      await L.openMic();
+      await L.openMic(settings.mic);
       if (!live()) return L.closeMic();
       if (!L.isLoaded()) {
         if (!(await voiceReady())) { run.stage = 'download'; tell(); await fetchVoice(p => { run.progress = p; if (live()) tell(); }); }
@@ -116,7 +116,7 @@ async function wake() {
   keepAwake(); await A.unlock();
   const s = run.session;
   if (s?.voice && L && !L.micLive()) {
-    try { await L.openMic(); s.hear(); } catch { s.voice = false; toast('The microphone is off, so tap to log your sets.'); }
+    try { await L.openMic(s.settings.mic); s.hear(); } catch { s.voice = false; toast('The microphone is off, so tap to log your sets.'); }
   }
   run.sound = A.isRunning(); tell();
 }

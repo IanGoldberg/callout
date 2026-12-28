@@ -2,7 +2,7 @@
 import { cleanWorkout, uid } from './model.js';
 
 export const DEFAULTS = {
-  coach: 'nora', logging: 'voice', silentOk: false, setup: 20, pace: 0, inc: 5, suggest: true, cues: true,
+  coach: 'nora', logging: 'voice', mic: 'natural', silentOk: false, setup: 20, pace: 0, inc: 5, suggest: true, cues: true,
   equipment: ['db', 'bench'], onboarded: false, lastBackup: 0, backupAsk: 0,
 };
 export const db = { workouts: [], sessions: [], settings: { ...DEFAULTS }, active: null };
@@ -12,6 +12,7 @@ const tell = () => subs.forEach(f => f());
 
 let conn = null, failed = false;
 const open = () => conn ||= new Promise((res, rej) => {
+  // 'callout' was the app's first name. Kept, because renaming it would hide everyone's saved workouts.
   const r = indexedDB.open('callout', 1);
   r.onupgradeneeded = () => r.result.createObjectStore('kv');
   r.onsuccess = () => { r.result.onclose = () => { conn = null; }; res(r.result); };
@@ -59,7 +60,7 @@ export function putSession(s) {
 export const removeSession = id => { db.sessions = db.sessions.filter(s => s.id !== id); return save('sessions'); };
 export const setActive = a => { db.active = a; return save('active'); };
 
-export const backup = () => JSON.stringify({ app: 'callout', version: 1, at: Date.now(), workouts: db.workouts, sessions: db.sessions }, null, 1);
+export const backup = () => JSON.stringify({ app: 'repcheck', version: 1, at: Date.now(), workouts: db.workouts, sessions: db.sessions }, null, 1);
 
 const numOr = (v, d, max) => Number.isFinite(+v) && +v >= 0 && +v <= max ? +v : d;
 function cleanSession(s) {
@@ -72,8 +73,8 @@ function cleanSession(s) {
 }
 /** Adds what is missing; never deletes or overwrites what is already here. */
 export async function restore(text) {
-  let d; try { d = JSON.parse(text); } catch { throw new Error("That file isn't a Callout backup."); }
-  if (d?.app !== 'callout') throw new Error("That file isn't a Callout backup.");
+  let d; try { d = JSON.parse(text); } catch { throw new Error("That file isn't a RepCheck backup."); }
+  if (!['repcheck', 'callout'].includes(d?.app)) throw new Error("That file isn't a RepCheck backup.");
   const have = new Set(db.workouts.map(w => w.id)), haveS = new Set(db.sessions.map(s => s.id));
   const ws = (d.workouts || []).map(cleanWorkout).filter(w => w && !have.has(w.id));
   const ss = (d.sessions || []).map(cleanSession).filter(s => s && !haveS.has(s.id));

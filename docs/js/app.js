@@ -2,13 +2,13 @@ import { h, render } from './preact.js';
 import { html, useState, useEffect, Icon, IconBtn, Seg, Stepper, Toggle, Sheet, Toaster, toast, copy, go, when } from './ui.js';
 import { db, loadAll, subscribe, setting, getWorkout, putWorkout, removeWorkout, removeSession, backup, restore, onSaveError, setActive } from './store.js';
 import { STARTERS } from './starters.js';
-import { describe, blockLabel, estimateMinutes, equipmentOf, fmtSecs, uid, toText, fmtW, expand } from './model.js';
+import { describe, blockLabel, estimateMinutes, equipmentOf, fmtSecs, uid, toText, fmtW, expand, switchRest, withRest, withAllRest } from './model.js';
 import { EQUIP_LABEL, findExercise } from './library.js';
 import { linkFor, decode } from './share.js';
 import { week, exerciseList, progress, bests, suggest, historyOf } from './stats.js';
 import { run, start, audio, fetchVoice, voiceReady } from './runner.js';
 import { Live, SessionSets, SessionStats, HowTo, setText, Rec } from './live.js';
-import { Editor, Paste } from './edit.js';
+import { Editor, Paste, RestSheet, RestRow, restLabel, ALL_REST } from './edit.js';
 import { Chart } from './chart.js';
 
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -44,24 +44,31 @@ function Home() {
     ${add === 'paste' && html`<${Paste} onClose=${() => setAdd(null)} />`}`;
 }
 async function finishActive(a) {
-  if (a.logs.length) { const { putSession } = await import('./store.js'); await putSession({ id: a.id, workoutId: a.workoutId, name: a.name, start: a.start, end: a.logs.at(-1).at, sets: a.logs.map(({ key, target, hi, at, ...l }) => l) }); toast('Saved to your history'); }
+  if (a.logs.length) { const { putSession } = await import('./store.js'); await putSession({ id: a.id, workoutId: a.workoutId, name: a.name, start: a.start, end: a.logs.at(-1).at, sets: a.logs.map(({ key, round, target, hi, at, ...l }) => l) }); toast('Saved to your history'); }
   setActive(null);
 }
 
-const Blocks = ({ w }) => html`${w.blocks.map(b => html`<section class="block">${b.items.length > 1 && html`<div class="tag"><span>${blockLabel(b)}</span><span>${b.rounds} rounds, rest ${fmtSecs(b.rest)}</span></div>`}
-  ${b.items.map(it => { const st = { ...expand({ blocks: [{ ...b, items: [it] }] })[0] }, g = db.settings.suggest && suggest(db.sessions, st, db.settings.inc), last = historyOf(db.sessions, it.name)[0];
-    return html`<a class="row" href=${`#/ex/${encodeURIComponent(it.name)}`}><span class="t"><b>${it.name}</b><span class="s num">${describe({ ...it, weight: 0 }, b.items.length > 1 ? 0 : b.rounds)}${b.items.length > 1 ? '' : ` · rest ${fmtSecs(b.rest)}`}</span>${last && html`<span class="s num">Last: ${last.sets.map(setText).slice(0, 5).join(', ')}</span>`}</span>${(g?.weight || it.weight) ? html`<span class="val num">${fmtW(g?.weight || it.weight)} lb</span>` : null}</a>`; })}</section>`)}`;
+const Blocks = ({ w, onRest }) => html`${w.blocks.map((b, bi) => html`<section class="block">${b.items.length > 1 && html`<div class="tag"><span>${blockLabel(b)}</span><span>${b.rounds} rounds</span></div>`}
+  ${b.items.map((it, ii) => { const secs = ii < b.items.length - 1 ? switchRest(b, it) : b.rest, st = { ...expand({ blocks: [{ ...b, items: [it] }] })[0] }, g = db.settings.suggest && suggest(db.sessions, st, db.settings.inc), last = historyOf(db.sessions, it.name)[0];
+    return html`<a class="row" href=${`#/ex/${encodeURIComponent(it.name)}`}><span class="t"><b>${it.name}</b><span class="s num">${describe({ ...it, weight: 0 }, b.items.length > 1 ? 0 : b.rounds)}${onRest ? '' : ` · rest ${fmtSecs(secs)}`}</span>${last && html`<span class="s num">Last: ${last.sets.map(setText).slice(0, 5).join(', ')}</span>`}</span>${(g?.weight || it.weight) ? html`<span class="val num">${fmtW(g?.weight || it.weight)} lb</span>` : null}</a>${onRest && html`<${RestRow} label=${restLabel(b, ii)} name=${it.name} secs=${secs} onClick=${() => onRest(`${bi}.${ii}`, it.name, secs)} />`}`; })}</section>`)}`;
 
 function WorkoutView({ id }) {
-  const base = find(id), w = today.get(id) || base, [menu, setMenu] = useState(null);
+  const base = find(id), w = today.get(id) || base, [menu, setMenu] = useState(null), [rest, setRest] = useState(null);
   if (!w) return html`<${Missing} />`;
   const starter = id.startsWith('starter-');
+  const saveRest = async (secs, all) => {
+    const n = all ? withAllRest(w, secs) : withRest(w, rest.key, secs);
+    if (today.has(id)) { today.set(id, n); return setMenu(null); }
+    if (!starter) return putWorkout(n);
+    const { note, ...own } = n; own.id = uid(); await putWorkout(own); go(`/w/${own.id}`); toast('Saved to your workouts');
+  };
   const share = async () => { const url = await linkFor(base); try { if (navigator.share) return await navigator.share({ title: base.name, url }); } catch (e) { if (e.name === 'AbortError') return; } toast(await copy(url) ? 'Link copied' : 'Could not copy the link'); };
   return html`<main class="page sub act"><${Up} to="/"><${IconBtn} n="share" label="Share workout" onClick=${share} /><${IconBtn} n="edit" label="Edit workout" onClick=${() => go(`/edit/${id}`)} />${!starter && html`<${IconBtn} n="more" label="More" onClick=${() => setMenu('m')} />`}</${Up}>
     <div><h1>${w.name}</h1><p class="soft" style="margin-top:8px">${mins(w)} · ${expand(w).length} sets · ${gear(w)}</p>${w.note && html`<p style="margin-top:10px">${w.note}</p>`}</div>
     ${today.has(id) && html`<div class="note"><b>Changed for today only</b><button class="btn" onClick=${() => { today.delete(id); setMenu(null); toast('Back to the original'); }}>Undo changes</button></div>`}
-    <${Blocks} w=${w} />
+    <${Blocks} w=${w} onRest=${(key, name, secs) => setRest({ key, name, secs })} />
     <div class="dock"><button class="btn go xl" disabled=${!!db.active} onClick=${() => { start({ workout: w }); today.delete(id); }}><${Icon} n="play" />${db.active ? 'Finish your other workout first' : 'Start workout'}</button></div></main>
+    ${rest && html`<${RestSheet} title=${rest.name} value=${rest.secs} option=${ALL_REST} onClose=${() => setRest(null)} onSave=${saveRest} />`}
     ${menu === 'm' && html`<${Sheet} title=${w.name} onClose=${() => setMenu(null)}><button class="btn" onClick=${() => { putWorkout({ ...structuredClone(base), id: uid(), name: `${base.name} copy`.slice(0, 60) }); setMenu(null); go('/'); toast('Copied'); }}>Make a copy</button>
       <button class="btn" onClick=${async () => { toast(await copy(toText(base)) ? 'Copied as text' : 'Could not copy'); setMenu(null); }}>Copy as text</button><button class="btn bad" onClick=${() => setMenu('d')}>Delete workout</button></${Sheet}>`}
     ${menu === 'd' && html`<${Sheet} title="Delete ${w.name}?" onClose=${() => setMenu(null)}><p>Your past sessions stay in History.</p><button class="btn bad" onClick=${() => { removeWorkout(id); go('/'); toast('Deleted'); }}>Delete</button><button class="btn" onClick=${() => setMenu(null)}>Keep it</button></${Sheet}>`}`;
@@ -86,7 +93,7 @@ function GetView({ code }) {
   const add = async () => { await putWorkout(w); go(`/w/${w.id}`); };
   const move = isPhone && !standalone();
   return html`<main class="page sub act"><${Up} to="/" /><div><p class="soft">Someone sent you a workout</p><h1>${w.name}</h1></div>
-    ${move && html`<div class="note"><b>Using Callout from your Home Screen?</b><p>Copy this workout, open Callout from your Home Screen, tap the plus, and paste.</p><button class="btn" onClick=${async () => toast(await copy(location.href) ? 'Copied. Now open Callout and paste.' : 'Could not copy')}>Copy workout</button></div>`}
+    ${move && html`<div class="note"><b>Using RepCheck from your Home Screen?</b><p>Copy this workout, open RepCheck from your Home Screen, tap the plus, and paste.</p><button class="btn" onClick=${async () => toast(await copy(location.href) ? 'Copied. Now open RepCheck and paste.' : 'Could not copy')}>Copy workout</button></div>`}
     <${Blocks} w=${w} /><div class="dock"><button class=${`btn xl ${move ? '' : 'go'}`} onClick=${add}>${move ? 'Add it in this browser' : 'Add to my workouts'}</button></div></main>`;
 }
 
@@ -129,7 +136,7 @@ const Logging = () => html`<${Seg} label="How to log sets" value=${db.settings.l
   <p class="soft">${db.settings.logging === 'voice' ? 'Say your weight and reps after each set. Your phone pauses its own music while it listens, so play music from something else.' : 'Tap your numbers during the rest. The coach still talks, over your music.'}</p>`;
 
 async function saveBackup() {
-  const name = `callout-backup-${new Date().toISOString().slice(0, 10)}.json`, file = new File([backup()], name, { type: 'application/json' });
+  const name = `repcheck-backup-${new Date().toISOString().slice(0, 10)}.json`, file = new File([backup()], name, { type: 'application/json' });
   try {
     if (isPhone && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
@@ -158,10 +165,10 @@ function Settings() {
 
 function Welcome() {
   const install = isPhone && !standalone(), [i, setI] = useState(install ? 0 : 1), next = () => { setI(i + 1); scrollTo(0, 0); };
-  if (i === 0) return html`<main class="page act"><h1 style="font-size:54px;padding-top:24px">Put Callout on your Home Screen</h1><p>It opens full screen, works offline, and keeps your log safe.</p>
-    <ol class="how note">${(isApple ? ['Open this page in Safari', 'Tap the Share button, then “Add to Home Screen”', 'Open Callout from your Home Screen'] : ['Open the browser menu', 'Tap “Add to Home screen” or “Install app”', 'Open Callout from your Home screen']).map(x => html`<li>${x}</li>`)}</ol>
+  if (i === 0) return html`<main class="page act"><h1 style="font-size:54px;padding-top:24px">Put RepCheck on your Home Screen</h1><p>It opens full screen, works offline, and keeps your log safe.</p>
+    <ol class="how note">${(isApple ? ['Open this page in Safari', 'Tap the Share button, then “Add to Home Screen”', 'Open RepCheck from your Home Screen'] : ['Open the browser menu', 'Tap “Add to Home screen” or “Install app”', 'Open RepCheck from your Home screen']).map(x => html`<li>${x}</li>`)}</ol>
     <div class="dock"><button class="btn" onClick=${next}>Use it in the browser for now</button></div></main>`;
-  if (i === 1) return html`<main class="page act"><h1 style="font-size:54px;padding-top:24px">Your coach, out loud</h1><p>Callout talks you through every set, times your rest, and writes down your weight and reps when you say them.</p>
+  if (i === 1) return html`<main class="page act"><h1 style="font-size:54px;padding-top:24px">Your coach, out loud</h1><p>RepCheck talks you through every set, times your rest, and writes down your weight and reps when you say them.</p>
     <section class="sec"><h2>What do you have at home?</h2><${Equipment} /></section><section class="sec"><h2>Pick a coach</h2><${Seg} label="Coach" value=${db.settings.coach} onChange=${v => { setting('coach', v); hearCoach(v); }} options=${COACHES} /><button class="btn" onClick=${() => hearCoach(db.settings.coach)}><${Icon} n="play" />Hear ${db.settings.coach === 'nora' ? 'Nora' : 'Max'}</button></section>
     <div class="dock"><button class="btn go xl" onClick=${next}>Next</button></div></main>`;
   return html`<main class="page act"><h1 style="font-size:54px;padding-top:24px">How do you want to log sets?</h1><${Logging} />
@@ -187,7 +194,7 @@ function App() {
 }
 
 onSaveError(() => toast("Your phone wouldn't save that. Free up some space, then try again."));
-loadAll().catch(() => setTimeout(() => toast('Saved data could not be opened. Close and reopen Callout.'), 300)).finally(() => render(html`<${App} />`, document.getElementById('app')));
+loadAll().catch(() => setTimeout(() => toast('Saved data could not be opened. Close and reopen RepCheck.'), 300)).finally(() => render(html`<${App} />`, document.getElementById('app')));
 
 if ('serviceWorker' in navigator) addEventListener('load', async () => {
   try {

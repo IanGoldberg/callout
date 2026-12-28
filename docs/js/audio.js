@@ -2,7 +2,7 @@
 let ac = null, out = null;
 let pack = null, packName = null, packLoading = null;
 let cache = new Map();
-let turn = 0, live = [], speaking = false, base = 'ambient';
+let turn = 0, live = [], speaking = false, quietAt = 0, base = 'ambient';
 const listeners = new Set();
 
 export function ctx() {
@@ -29,7 +29,9 @@ export async function unlock() {
 export const isRunning = () => ac?.state === 'running';
 
 export function onSpeaking(fn) { listeners.add(fn); return () => listeners.delete(fn); }
-function setSpeaking(v) { if (v !== speaking) { speaking = v; listeners.forEach(f => f(v)); } }
+/** When the coach's last word ended, on the performance.now() clock */
+export const quietSince = () => quietAt;
+function setSpeaking(v) { if (!v && speaking) quietAt = performance.now(); if (v !== speaking) { speaking = v; listeners.forEach(f => f(v)); } }
 export const isSpeaking = () => speaking;
 
 export async function loadVoice(name) {
@@ -95,10 +97,10 @@ export async function say(parts) {
     }));
     if (mine !== turn) return false;
     at = Math.max(at, c.currentTime + 0.03);
-    for (const it of items) {
+    for (const [i, it] of items.entries()) {
       if (it.buf) {
         const s = c.createBufferSource(); s.buffer = it.buf; s.connect(out); s.start(at); live.push(s);
-        at += it.buf.duration + (it.end ? 0.22 : 0.02);
+        at += it.buf.duration + (i === items.length - 1 ? 0 : it.end ? 0.22 : 0.02);
       } else {
         await wait((at - c.currentTime) * 1000);
         if (mine !== turn) return false;
@@ -107,7 +109,7 @@ export async function say(parts) {
         at = c.currentTime + 0.08;
       }
     }
-    await wait((at - c.currentTime) * 1000 - 60);
+    await wait((at - c.currentTime) * 1000);
     return mine === turn;
   } finally { if (mine === turn) { live = []; setSpeaking(false); } }
 }

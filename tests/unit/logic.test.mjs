@@ -62,3 +62,22 @@ test('records', () => {
 });
 test('progress and week', () => { const p = progress([S(2, [45, 8]), S(1, [40, 10], [40, 8])], 'Goblet squat'); assert.equal(p.metric, 'e1rm'); assert.deepEqual(p.points.map(x => x.top.weight), [40, 45]); assert.equal(week([], Date.now()).filter(d => d.today).length, 1); });
 test('numbers are all recorded', () => { const said = new Set(allPhrases()); for (let n = 0; n < 999; n += .5) for (const p of num(n)) assert.ok(said.has(p), `${n}: ${p}`); for (let s = 5; s <= 900; s++) for (const p of dur(s)) assert.ok(said.has(p), `${s}s: ${p}`); });
+import { judge, answerGrammar, parseWeight, spell } from '../../docs/js/speech.js';
+import { withRest } from '../../docs/js/model.js';
+const J = (t, ctx, before) => judge(t, null, ctx, before);
+test('Ian\'s first voice check: nothing wrong is saved', () => {
+  const at = (weight, reps) => ({ weight, reps });
+  for (const [heard, w, r] of [['for twelve', 20, 12], ['eighty for eight', 25, 8], ['twenty seven one nine for nine', 25, 9], ['two reps', 25, 15], ['one eighteen one for six', 40, 6], ['a half for fifteen', 12.5, 15], ['pounds for eight reps', 60, 8], ['one and a half for fifteen', 12.5, 15], ['one eighteen for six', 100, 6]])
+    assert.equal(J(heard, at(w, r)).ok, false, heard);
+  for (const [heard, w, r] of [['thirty five for ten', 35, 10], ['forty two and a half for six', 40, 8], ['same', 25, 10], ['fifty three for eight', 44, 8], ['one hundred for five', 95, 5], ['twelve', 35, 10]]) assert.equal(J(heard, at(w, r)).ok, true, heard);
+  assert.equal(J('for twelve', at(20, 12)).need, 'weight');
+});
+test('an unlikely answer is believed the second time', () => { const c = { weight: 25, reps: 10 }, a = J('eighty for eight', c); assert.equal(J('eighty for eight', c, a.result).ok, true); });
+test('a word it was not sure about is asked again', () => assert.equal(judge('thirty for ten', [{ word: 'thirty', conf: .4 }, { word: 'for', conf: 1 }, { word: 'ten', conf: 1 }], { weight: 30, reps: 10 }).ok, false));
+test('what weight', () => { assert.equal(parseWeight('twenty'), 20); assert.equal(parseWeight('twenty seven and a half pounds'), 27.5); assert.equal(parseWeight('same', { weight: 30 }), 30); assert.equal(parseWeight('ten reps'), null); });
+test('every weight it listens for reads back as itself', () => { for (let n = 1; n <= 300; n += .5) assert.equal(tokenize(spell(n))[0].n, n, spell(n)); assert.ok(answerGrammar({ weight: 27.5, reps: 9 }).includes('twenty seven and a half for nine')); });
+test('rest for each exercise in a group', () => {
+  const w = parseWorkoutText('Superset, 2 rounds, rest 60s\n- Lateral raise 12, rest 20s\n- Dumbbell curl 10')[0]; assert.deepEqual(expand(w).map(s => s.rest), [20, 60, 20, 60].map((x, i) => i % 2 ? w.blocks[0].rest : 20)); assert.equal(w.blocks[0].rest, 60);
+  const t = parseWorkoutText('A1. Row 3x10 rest 15s\nA2. Rear delt fly 3x12 rest 75s')[0].blocks[0]; assert.deepEqual([t.items[0].rest, t.rest, t.items[1].rest], [15, 75, undefined]);
+  const x = withRest(w, '0.0', 45); assert.deepEqual(expand(x).slice(0, 2).map(s => s.rest), [45, 60]); assert.equal(withRest(w, '0.1', 90).blocks[0].rest, 90); assert.deepEqual(parseWorkoutText(toText(x))[0].blocks, x.blocks);
+});

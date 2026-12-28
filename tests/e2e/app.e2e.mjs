@@ -34,9 +34,9 @@ run('build, superset, reorder, swap for today, share and paste', async (p, page)
 });
 
 run('backup and restore', async (p, page) => {
-  await seed(p, tap); await page.goto(p.site.url + '#/settings'); const [d] = await Promise.all([page.waitForEvent('download'), btn(page, 'Save backup').click()]); const f = '/tmp/callout-backup.json'; await d.saveAs(f);
+  await seed(p, tap); await page.goto(p.site.url + '#/settings'); const [d] = await Promise.all([page.waitForEvent('download'), btn(page, 'Save backup').click()]); const f = '/tmp/repcheck-backup.json'; await d.saveAs(f);
   await seed(p, { settings: tap.settings }); await page.goto(p.site.url + '#/settings'); await page.setInputFiles('input[type=file]', f); await page.getByText('Added 1 workout and 8 sessions').waitFor(); await page.setInputFiles('input[type=file]', f); await page.getByText('Added 0 workouts and 0 sessions').waitFor();
-  fs.writeFileSync('/tmp/bad.json', '{"a":1}'); await page.setInputFiles('input[type=file]', '/tmp/bad.json'); await page.getByText("isn't a Callout backup").waitFor(); assert.equal((await saved(p, 'sessions')).length, 8);
+  fs.writeFileSync('/tmp/bad.json', '{"a":1}'); await page.setInputFiles('input[type=file]', '/tmp/bad.json'); await page.getByText("isn't a RepCheck backup").waitFor(); assert.equal((await saved(p, 'sessions')).length, 8);
 });
 
 run('history: chart, edit, delete', async (p, page) => {
@@ -50,9 +50,28 @@ run('swap mid-workout, keep it afterwards', async (p, page) => {
   assert.equal((await saved(p, 'workouts'))[0].blocks[0].items[0].name, 'Hip thrust');
 });
 
+run('rest: change one, change all, change it mid-workout', async (p, page) => {
+  await seed(p, tap); await page.goto(p.site.url + '#/w/w1'); const rests = async () => (await saved(p, 'workouts'))[0].blocks.map(b => [b.rest, ...b.items.map(i => i.rest ?? null)]);
+  const set = async (label, preset, all) => { await page.getByRole('button', { name: label }).click(); await btn(page, preset).click(); if (all) await page.getByRole('switch').click(); await btn(page, 'Save rest').click(); await page.waitForTimeout(150); };
+  await set(/Rest between sets .*Goblet/, '1:30', false); assert.deepEqual(await rests(), [[90, null], [30, null, null]]);
+  await set(/Rest before Plank/, '45 sec'); assert.deepEqual(await rests(), [[90, null], [30, 45, null]]); await set(/Rest between rounds/, '2 min'); assert.deepEqual(await rests(), [[90, null], [120, 45, null]]);
+  await set(/Rest between sets/, '1 min', true); assert.deepEqual(await rests(), [[60, null], [60, null, null]]);
+  await btn(page, 'Start workout').click(); await page.waitForSelector('.live.work', { timeout: 30000 }); await btn(page, 'Done').click(); await page.locator('.restbtn').click(); await btn(page, '3 min').click(); await btn(page, 'Save rest').click(); await page.waitForTimeout(200);
+  assert.match(await page.textContent('.live .huge'), /2:5\d|3:00/); assert.equal((await rests())[0][0], 180); const a = await saved(p, 'active'); assert.deepEqual(a.steps.map(x => x.rest), [180, 180, 10, 60, 10, 60]);
+  await page.goto('about:blank'); await seed(p, { settings: tap.settings }); await page.locator('.list a').first().click(); await page.locator('.restrow').first().click(); await btn(page, '3 min').click(); await btn(page, 'Save rest').click(); await page.getByText('Saved to your workouts').waitFor(); assert.equal((await saved(p, 'workouts')).length, 1);
+});
+
+run('it is clear which set is being logged', async (p, page) => {
+  await seed(p, tap); await btn(page, 'Start').click(); await page.waitForSelector('.live.work', { timeout: 30000 }); await btn(page, 'Done').click();
+  const card = page.getByRole('region', { name: 'Log your set' }); assert.match(await card.textContent(), /You just didGoblet squat.*Set 1of 2/); assert.match(await page.textContent('.live .up'), /Up nextGoblet squatSet 2 of 2/);
+  await btn(page, 'Start set').click(); await page.waitForSelector('.live.work'); await page.locator('.lastset').click(); await page.getByRole('dialog', { name: 'Goblet squat, set 1' }).getByLabel('More Reps').click(); await btn(page, 'Save set').click(); assert.match(await page.textContent('.lastset'), /Set 1: 52\.5 × 9/);
+  await btn(page, 'Done').click(); assert.match(await card.textContent(), /Set 2of 2/); await page.getByRole('button', { name: /^Set 1 / }).click(); assert.match(await card.textContent(), /earlier set.*Set 1of 2/); await card.getByLabel('More reps').click();
+  const a = await saved(p, 'active'); assert.deepEqual(a.logs.map(l => l.reps), [10, 8]);
+});
+
 for (const [scheme, width, height] of [['light', 393, 852], ['dark', 320, 568]]) run(`every screen is accessible and fits, ${scheme} ${width}px`, async (p, page) => {
   await seed(p, tap); const axe = fs.readFileSync(new URL('../../node_modules/axe-core/axe.min.js', import.meta.url), 'utf8');
   const check = async n => { await page.waitForTimeout(350); await page.evaluate(axe); const r = await page.evaluate(() => axe.run(document, { rules: { region: { enabled: false } } })); assert.deepEqual(r.violations.map(v => `${n}: ${v.id} ${v.nodes.map(x => x.target + ' ' + (x.any[0]?.message || '')).slice(0, 3)}`), []); const o = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert.ok(o <= 0, `${n} is ${o}px too wide`); const small = await page.evaluate(() => [...document.querySelectorAll('button,a')].filter(b => { const r = b.getBoundingClientRect(); return r.width && (r.height < 44 || r.width < 44); }).map(b => b.textContent || b.ariaLabel)); assert.deepEqual(small, [], `${n}: small targets`); };
   for (const h of ['#/', '#/w/w1', '#/edit/w1', '#/new', '#/history', '#/log/h7', '#/ex/Goblet%20squat', '#/settings']) { await page.goto(p.site.url + h); await check(h); }
-  await page.goto(p.site.url + '#/edit/w1'); await page.getByText('Goblet squat', { exact: true }).click(); await check('item'); await page.goto(p.site.url + '#/'); await btn(page, 'Start').click(); await page.waitForSelector('.live .huge'); await check('ready'); await page.waitForSelector('.live.work', { timeout: 30000 }); await check('work'); await btn(page, 'Done').click(); await check('rest'); const fits = await page.evaluate(() => { const b = document.querySelector('.acts').getBoundingClientRect(); return b.bottom <= innerHeight + 1; }); assert.ok(fits, 'the main button is off screen'); await page.getByLabel('Workout plan').click(); await check('plan');
+  await page.goto(p.site.url + '#/edit/w1'); await page.getByText('Goblet squat', { exact: true }).click(); await check('item'); await page.goto(p.site.url + '#/'); await btn(page, 'Start').click(); await page.waitForSelector('.live .huge'); await check('ready'); await page.waitForSelector('.live.work', { timeout: 30000 }); await check('work'); await btn(page, 'Done').click(); await check('rest'); await page.locator('.restbtn').click(); await check('rest sheet'); await page.getByLabel('Close').click(); await btn(page, 'Start set').click(); await page.waitForSelector('.live.work'); await check('work 2'); await btn(page, 'Done').click(); await check('rest 2'); const fits = await page.evaluate(() => { const b = document.querySelector('.acts').getBoundingClientRect(); return b.bottom <= innerHeight + 1; }); assert.ok(fits, 'the main button is off screen'); await page.getByLabel('Workout plan').click(); await check('plan');
 }, { context: { colorScheme: scheme, viewport: { width, height } } });

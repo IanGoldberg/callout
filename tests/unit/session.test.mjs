@@ -86,3 +86,15 @@ test('picks up where it left off after a restart', async () => {
   const s2 = new Session({ settings: DEFAULTS, sessions: [], io: r.s.io, saved }); r.s = s2; s2.resumeSaved(); assert.ok(s2.s.paused); s2.resume(); await r.run(() => s2.phase === 'done'); assert.equal(s2.s.logs.length, 3);
 });
 test('every starter can be finished by voice', async () => { const { STARTERS } = await import('../../docs/js/starters.js'); const { toText, expand } = await import('../../docs/js/model.js'); for (const w of STARTERS) { const r = rig(toText(w)); r.s.begin(); await r.run(done(r)); assert.equal(r.s.s.logs.length, expand(w).length, w.name); } });
+test('lost weight: asks only for the weight', async () => { const r = rig('Goblet squat 1x10 @ 20', { answers: ['for twelve', 'twenty five'] }); r.s.begin(); await r.run(done(r)); assert.ok(lines(r).includes('What weight?')); assert.deepEqual([r.s.s.logs[0].weight, r.s.s.logs[0].reps, r.s.s.logs[0].check], [25, 12, false]); });
+test('unlikely number: asks again, then takes the correction', async () => { const r = rig('Goblet squat 1x8 @ 50', { answers: ['one eighteen for eight', 'fifty for eight'] }); r.s.begin(); await r.run(done(r)); assert.ok(lines(r).includes('Sorry, one more time?')); assert.equal(r.s.s.logs[0].weight, 50); });
+test('unlikely but true: believed when repeated', async () => { const r = rig('Goblet squat 1x8 @ 20', { answers: ['sixty for eight', 'sixty for eight'] }); r.s.begin(); await r.run(done(r)); assert.deepEqual([r.s.s.logs[0].weight, r.s.s.logs[0].check], [60, false]); });
+test('changing rest during a workout', async () => {
+  const r = rig('Goblet squat 3x10 @ 40, rest 60s\nPush-up 2x10, rest 30s'); r.s.begin(); await r.run(() => r.s.s.i === 1 && !r.s.ask); const a = r.s.s.at; r.s.setRest('0.0', 100); await r.run(() => r.s.phase === 'work'); assert.ok(Math.abs(r.now() - a - 100000) < 300);
+  assert.deepEqual(r.s.s.steps.map(x => x.rest), [100, 100, 100, 30, 30]); await r.run(() => r.s.s.i === 2 && !r.s.ask); r.s.setRest('0.0', 5); assert.ok(r.s.remaining() <= 5); await r.run(done(r));
+});
+test('set numbers, and fixing an older set', async () => {
+  const r = rig('Goblet squat 3x10 @ 40, rest 30s', { settings: { logging: 'tap' } }); r.s.begin(); await r.run(() => r.s.phase === 'work'); r.s.endWork(true); await r.run(() => r.s.phase === 'work'); r.s.endWork(true);
+  const [a, b] = r.s.s.logs; assert.deepEqual([r.s.setNumber(a), r.s.setNumber(b)], [{ n: 1, of: 3 }, { n: 2, of: 3 }]);
+  r.s.editLog(b, { weight: 45 }); r.s.editLog(a, { weight: 35 }); assert.equal(r.s.step.weight, 45); r.s.addSet(); assert.equal(r.s.setNumber(a).of, 4);
+});
