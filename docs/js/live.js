@@ -1,0 +1,148 @@
+// The screens you see during a workout, and the summary after it.
+import { html, useState, useEffect, Icon, IconBtn, Stepper, Sheet, clock, toast } from './ui.js';
+import { run, start, close, restoreSound, audio } from './runner.js';
+import { fmtW, fmtSecs, loadOf } from './model.js';
+import { Picker } from './edit.js';
+import { findExercise } from './library.js';
+import { db, putSession, putWorkout, getWorkout } from './store.js';
+import { volume } from './stats.js';
+
+export const setText = l => l.kind === 'time' ? `${fmtSecs(l.secs)}${l.weight ? ` · ${fmtW(l.weight)} lb` : ''}` : l.weight ? `${fmtW(l.weight)} × ${l.reps}` : `${l.reps} reps`;
+const soFar = t => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+const PR = { weight: 'Heaviest yet', e1rm: 'New record', reps: 'Most reps', time: 'Longest yet' };
+export const Rec = ({ pr }) => pr && html`<span class="rec"><${Icon} n="star" />${PR[pr]}</span>`;
+const target = s => s.kind === 'time' ? fmtSecs(s.target) : s.hi ? `${s.target}-${s.hi}` : String(s.target);
+
+export function SetEditor({ log, onSave, onDelete, onClose, inc }) {
+  const [v, set] = useState({ weight: log.weight, reps: log.reps, secs: log.secs });
+  const put = p => set(x => ({ ...x, ...p }));
+  return html`<${Sheet} title=${log.name} onClose=${onClose}>
+    ${log.kind === 'time' ? html`<${Stepper} label="Seconds" value=${v.secs} step=${5} min=${1} max=${3600} onChange=${secs => put({ secs })} />` : null}
+    <${Stepper} label=${log.load === 'pair' ? 'Pounds in each hand' : 'Pounds'} decimal step=${inc} value=${v.weight} onChange=${weight => put({ weight })} />
+    ${log.kind === 'reps' ? html`<${Stepper} label=${log.perSide ? 'Reps each side' : 'Reps'} value=${v.reps} max=${300} onChange=${reps => put({ reps })} />` : null}
+    <button class="btn go" onClick=${() => { onSave(log.kind === 'time' ? { weight: v.weight, secs: v.secs } : { weight: v.weight, reps: v.reps }); onClose(); }}>Save set</button>
+    ${onDelete && html`<button class="btn plain bad" onClick=${() => { onDelete(); onClose(); }}>Delete set</button>`}</${Sheet}>`;
+}
+
+function Mic({ s }) {
+  if (!s.voice || s.s.paused && !s.voice) return null;
+  const a = s.ask, hot = !!a?.listening;
+  const text = a ? (a.heard && hot ? a.heard : hot ? 'Listening' : 'Coach is asking') : s.s.paused ? 'Say “ready”' : s.phase === 'work' ? (s.step?.kind === 'time' ? null : 'Say “done”') : 'Say “ready” to start early';
+  const talking = audio.isSpeaking();
+  return text && html`<div class=${`mic ${hot && !talking ? 'hot' : ''} ${talking ? '' : 'on'}`} style=${`--lv:${Math.min(1, run.level * 12).toFixed(2)}`} aria-live="off"><${Icon} n="mic" /><span>${talking && !a ? 'Coach is talking' : text}</span><u></u></div>`;
+}
+
+function Plan({ s, onClose, setSwap }) {
+  const [edit, setEdit] = useState(null), [end, setEnd] = useState(false);
+  const groups = []; const add = (key, name) => groups.find(g => g.key === key && g.name === name) || (groups.push({ key, name, logs: [], left: 0 }), groups.at(-1));
+  for (const l of s.s.logs) add(l.key, l.name).logs.push(l);
+  for (const x of s.s.steps.slice(s.s.i)) add(x.key, x.name).left++;
+  if (edit) return html`<${SetEditor} log=${edit} inc=${s.settings.inc} onClose=${() => setEdit(null)} onSave=${p => s.editLog(edit, p)} onDelete=${() => s.removeLog(edit)} />`;
+  if (end) return html`<${Sheet} title="End workout?" onClose=${() => setEnd(false)}>
+    <p>${s.s.logs.length ? `Your ${s.s.logs.length} finished ${s.s.logs.length === 1 ? 'set' : 'sets'} will be saved.` : 'No sets finished yet, so nothing will be saved.'}</p>
+    <button class="btn go" onClick=${() => { onClose(); s.stop(); }}>End workout</button><button class="btn" onClick=${() => setEnd(false)}>Keep going</button></${Sheet}>`;
+  const act = f => () => { f(); onClose(); };
+  return html`<${Sheet} title="This workout" onClose=${onClose}>
+    ${s.step && html`<div class="sec"><h3>${s.step.name}</h3><div class="two">
+      <button class="btn" onClick=${() => { onClose(); setSwap(true); }}>Swap</button><button class="btn" onClick=${act(() => { s.addSet(); toast('One more set added'); })}>Add a set</button>
+      <button class="btn" onClick=${act(() => s.skipSet())}>Skip set</button><button class="btn" onClick=${act(() => s.skipExercise())}>Skip exercise</button></div>
+      <${HowTo} name=${s.step.name} /></div>`}
+    <ul class="list">${groups.map(g => html`<li class="row" style="align-items:flex-start"><div class="t"><b>${g.name}</b>
+      <div class="chips" style="margin-top:8px">${g.logs.map(l => html`<button onClick=${() => setEdit(l)} aria-label=${`Edit ${setText(l)}`}>${setText(l)}${l.pr ? ' ★' : ''}${l.check ? ' ?' : ''}</button>`)}</div>
+      ${g.left ? html`<span class="s" style="margin-top:6px">${g.left} ${g.left === 1 ? 'set' : 'sets'} to go</span>` : null}</div></li>`)}</ul>
+    <button class="btn bad" onClick=${() => setEnd(true)}>End workout</button></${Sheet}>`;
+}
+
+export function HowTo({ name }) {
+  const e = findExercise(name); if (!e) return null;
+  return html`<ol class="how">${e.steps.map(x => html`<li>${x}</li>`)}</ol>`;
+}
+
+function LogCard({ s }) {
+  const l = s.lastLog(); if (!l) return null;
+  const n = s.s.logs.filter(x => x.key === l.key && x.name === l.name).length;
+  const inc = s.settings.inc;
+  return html`<div class="log"><div class="lt"><span>${l.name}, set ${n}</span>${l.pr ? html`<span class="rec" style="color:inherit"><${Icon} n="star" />${PR[l.pr]}</span>` : l.check ? html`<span>Check this set</span>` : null}</div>
+    ${l.kind === 'time' ? html`<div class="two"><${Stepper} label="Seconds" value=${l.secs} step=${5} min=${1} max=${3600} onChange=${secs => s.editLog(l, { secs })} />${l.load !== 'bw' && html`<${Stepper} label="Pounds" decimal step=${inc} value=${l.weight} onChange=${weight => s.editLog(l, { weight })} />`}</div>`
+    : html`<div class=${l.load === 'bw' ? '' : 'two'}>${l.load !== 'bw' && html`<${Stepper} label=${l.load === 'pair' ? 'Pounds each hand' : 'Pounds'} name="pounds" decimal step=${inc} value=${l.weight} onChange=${weight => s.editLog(l, { weight })} />`}
+      <${Stepper} label=${l.perSide ? 'Reps each side' : 'Reps'} name="reps" value=${l.reps} max=${300} onChange=${reps => s.editLog(l, { reps })} /></div>`}</div>`;
+}
+
+export function Live() {
+  const [, force] = useState(0), [plan, setPlan] = useState(false), [swap, setSwap] = useState(false);
+  useEffect(() => { const f = () => force(n => n + 1); run.subs.add(f); return () => run.subs.delete(f); }, []);
+  const s = run.session, st = s?.step;
+  if (run.stage === 'done') return html`<${Summary} />`;
+  if (run.stage !== 'live' || !s) return html`<${Loading} />`;
+  const paused = !!s.s.paused, work = s.phase === 'work';
+  const total = s.s.steps.length, left = s.remaining();
+  const top = html`<div class="segs" role="img" aria-label=${`${s.s.i} of ${total} sets done`}>${s.s.steps.map((_, i) => html`<i class=${i < s.s.i ? 'd' : ''}></i>`)}</div>
+    <div class="top"><span style="width:64px"><${IconBtn} n="list" label="Workout plan" onClick=${() => setPlan(true)} /></span><span class="mid num">${paused ? 'Paused' : `${total - s.s.i} ${total - s.s.i === 1 ? 'set' : 'sets'} left`}</span>
+    <span class="num fade" style="width:64px;text-align:right;padding-right:8px" aria-label="Time so far">${soFar(Math.floor((Date.now() - s.s.start) / 1000))}</span></div>`;
+  let body, acts;
+  if (work && st) {
+    const timed = st.kind === 'time';
+    const half = s.s.len / 2, side = st.perSide && s.s.len != null ? (s.elapsed() < half ? 1 : 2) : 0;
+    const shown = timed ? (side === 1 ? left - half : left) : null;
+    body = html`<div class="now"><h1 class="name">${st.name}</h1><div class="fade" style="font-weight:600">Set ${st.round + 1} of ${st.rounds}${side ? ` · side ${side}` : st.perSide ? ' · each side' : ''}</div>
+      ${timed ? html`<div class="huge" role="timer">${clock(shown)}</div>${st.weight ? html`<div class="meta">${fmtW(st.weight)} lb</div>` : null}`
+      : html`<div class="pairs" style=${`--ch:${Math.max(3, (st.weight ? fmtW(st.weight).length + 0.4 : 0) + target(st).length)}`}>${st.weight ? html`<div><span class="huge">${fmtW(st.weight)}</span><span>${st.load === 'pair' ? 'lb each hand' : 'pounds'}</span></div>` : null}<div><span class="huge">${target(st)}</span><span>reps</span></div></div>
+        <div class="meta num" style="margin-top:8px">${clock(Math.floor(s.elapsed()))}${s.elapsed() < 60 ? 's' : ''}</div>`}
+      <${Mic} s=${s} /></div>`;
+    acts = html`<div class="acts"><button aria-label="Pause" onClick=${() => paused ? s.resume() : s.pause()}><${Icon} n=${paused ? 'play' : 'pause'} /></button>
+      <button class="main" onClick=${() => paused ? s.resume() : s.endWork(true)}>${paused ? 'Resume' : 'Done'}</button><button aria-label="Skip this set" onClick=${() => s.skipSet()}>Skip</button></div>`;
+  } else if (st) {
+    const fresh = s.s.first || !s.lastLog();
+    const again = !s.isNew(st);
+    body = html`<div class="now">${fresh ? html`<div class="fade" style="font-weight:600">First up</div><h1 class="name">${st.name}</h1><div class="meta">${st.rounds} × ${target(st)}${st.perSide ? ' each side' : ''}${st.weight ? ` · ${fmtW(st.weight)} lb` : ''}</div>` : html`<div class="meta">Rest</div>`}
+      <div class="huge" role="timer">${clock(left)}</div><${Mic} s=${s} /></div>
+      ${!fresh && html`<${LogCard} s=${s} /><div class="up"><div><span class="fade">Next</span><b>${st.name}</b></div><div style="text-align:right"><span class="fade">${again ? `Set ${st.round + 1} of ${st.rounds}` : st.group > 1 ? `Round ${st.round + 1} of ${st.rounds}` : `${st.rounds} sets`}</span><b class="num">${st.weight ? `${fmtW(st.weight)} × ` : ''}${target(st)}</b></div></div>`}`;
+    acts = html`<div class="acts"><button aria-label=${paused ? 'Resume' : 'Pause'} onClick=${() => paused ? s.resume() : s.pause()}><${Icon} n=${paused ? 'play' : 'pause'} /></button>
+      <button class="main" onClick=${() => paused ? s.resume() : s.startSoon()}>${paused ? 'Resume' : 'Start set'}</button><button aria-label="+30s of rest" onClick=${() => s.addRest(30)}>+30s</button></div>`;
+  } else {
+    body = html`<div class="now"><h1 class="name">Last set done</h1><${Mic} s=${s} /></div><${LogCard} s=${s} />`;
+    acts = html`<div class="acts" style="grid-template-columns:1fr"><button class="main" onClick=${() => { if (s.ask) s.confirmLog(); s.finishing(); }}>Finish</button></div>`;
+  }
+  return html`<main class=${`live ${paused ? 'paused' : work ? 'work' : 'rest'} ${!work && s.lastLog() ? 'restlog' : ''}`}>${top}${body}${acts}
+    ${!run.sound && html`<button class="soundoff" onClick=${restoreSound}>Tap to turn the coach's sound back on</button>`}</main>
+    ${plan && html`<${Plan} s=${s} onClose=${() => setPlan(false)} setSwap=${setSwap} />`}
+    ${swap && html`<${Picker} title="Swap for" onClose=${() => setSwap(false)} onPick=${it => { s.swap({ ...it, load: loadOf(it) }); setSwap(false); }} />`}`;
+}
+
+function Loading() {
+  const again = o => start({ ...run.retry, ...o });
+  const [msg, sub] = { mic: ["The microphone isn't allowed", 'To answer by voice, allow the microphone for this app in your phone settings, then try again. You can also tap to log.'], offline: ["You're offline", 'The voice engine needs to download once. Connect and try again, or tap to log for now.'],
+    unsupported: ["This browser can't listen", 'You can still get the full coach and tap to log your sets.'], engine: ["The voice engine didn't start", 'Try again, or tap to log for now.'] }[run.why] || [];
+  if (run.stage === 'novoice') return html`<main class="live"><div class="load"><h1>${msg}</h1><p>${sub}</p><button class="btn go xl" onClick=${() => again({ tapOnly: true })}>Tap to log</button>${run.why !== 'unsupported' && html`<button class="btn" onClick=${() => again()}>Try again</button>`}<button class="btn plain" style="color:inherit" onClick=${close}>Cancel</button></div></main>`;
+  return html`<main class="live"><div class="load"><h1>${run.stage === 'download' ? 'Getting the voice engine' : 'Getting ready'}</h1>
+    ${run.stage === 'download' ? html`<p>About 45 MB, one time only. After this it works offline.</p><div class="prog" role="progressbar" aria-valuenow=${Math.round(run.progress * 100)}><i style=${`width:${run.progress * 100}%`}></i></div><button class="btn" onClick=${() => again({ tapOnly: true })}>Tap to log instead</button>` : null}
+    <button class="btn plain" style="color:inherit" onClick=${close}>Cancel</button></div></main>`;
+}
+
+export function SessionSets({ session, inc }) {
+  const [edit, setEdit] = useState(null);
+  const groups = []; session.sets.forEach((l, i) => { const g = groups.find(x => x.name === l.name); (g || (groups.push({ name: l.name, sets: [] }), groups.at(-1))).sets.push([l, i]); });
+  const write = sets => putSession({ ...session, sets });
+  return html`<div class="sec">${groups.map(g => html`<section class="note"><h2>${g.name}</h2><div class="chips">${g.sets.map(([l, i]) => html`<button onClick=${() => setEdit(i)} aria-label=${`Edit ${setText(l)}`}>${setText(l)}</button>`)}</div>
+      ${g.sets.some(([l]) => l.pr) && html`<${Rec} pr=${g.sets.findLast(([l]) => l.pr)[0].pr} />`}${g.sets.some(([l]) => l.check) && html`<span class="chk">${g.sets.filter(([l]) => l.check).length === 1 ? 'One set' : 'Some sets'} not heard, using the plan. Tap to fix.</span>`}</section>`)}
+    ${edit !== null && session.sets[edit] && html`<${SetEditor} log=${session.sets[edit]} inc=${inc} onClose=${() => setEdit(null)}
+      onSave=${p => write(session.sets.map((x, i) => i === edit ? (({ check, ...r }) => ({ ...r, ...p }))(x) : x))} onDelete=${session.sets.length > 1 ? () => write(session.sets.filter((_, i) => i !== edit)) : null} />`}</div>`;
+}
+export function SessionStats({ session }) {
+  const v = Math.round(volume(session.sets)), m = Math.max(1, Math.round((session.end - session.start) / 60000)), prs = session.sets.filter(x => x.pr).length;
+  return html`<div class="stats"><div><b class="num">${m}</b><span>${m === 1 ? 'minute' : 'minutes'}</span></div><div><b class="num">${session.sets.length}</b><span>${session.sets.length === 1 ? 'set' : 'sets'}</span></div>${prs ? html`<div><b class="num">${prs}</b><span>${prs === 1 ? 'record' : 'records'}</span></div>` : html`<div><b class="num">${v.toLocaleString('en-US')}</b><span>pounds lifted</span></div>`}</div>`;
+}
+
+function Summary() {
+  const r = db.sessions.find(x => x.id === run.result.id) || run.result, w = getWorkout(r.workoutId), swaps = run.session?.s.swaps;
+  const [kept, setKept] = useState(false);
+  const keep = () => {
+    putWorkout({ ...w, blocks: w.blocks.map((b, bi) => ({ ...b, items: b.items.map((it, ii) => { const x = swaps[`${bi}.${ii}`]; if (!x) return it; const { weight, load, perSide, hi, ...rest } = it; return { ...rest, name: x.name, kind: x.kind, ...(x.perSide ? { perSide: true } : {}), target: x.kind === it.kind ? it.target : x.kind === 'time' ? 30 : 10, ...(x.kind === it.kind && hi ? { hi } : {}) }; }) })) });
+    setKept(true); toast('Workout updated');
+  };
+  return html`<main class="page act" style="min-height:100dvh"><div style="padding-top:20px"><p class="soft">${r.name}</p><h1 style="font-size:52px">Good work.</h1></div>
+    <${SessionStats} session=${r} />
+    ${swaps && w && !kept && html`<div class="note"><b>Keep the swap in ${w.name}?</b><p class="soft">${Object.values(swaps).map(x => x.name).join(', ')} would replace the original.</p><button class="btn" onClick=${keep}>Keep it</button></div>`}
+    <${SessionSets} session=${r} inc=${db.settings.inc} />
+    <div class="dock"><button class="btn go xl" onClick=${close}>Done</button></div></main>`;
+}

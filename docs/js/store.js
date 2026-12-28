@@ -1,0 +1,83 @@
+// Saved data. Held in memory, written to IndexedDB on every change. Stays on this phone.
+import { cleanWorkout, uid } from './model.js';
+
+export const DEFAULTS = {
+  coach: 'nora', logging: 'voice', silentOk: false, setup: 20, pace: 0, inc: 5, suggest: true, cues: true,
+  equipment: ['db', 'bench'], onboarded: false, lastBackup: 0, backupAsk: 0,
+};
+export const db = { workouts: [], sessions: [], settings: { ...DEFAULTS }, active: null };
+const subs = new Set();
+export const subscribe = f => { subs.add(f); return () => subs.delete(f); };
+const tell = () => subs.forEach(f => f());
+
+let conn = null, failed = false;
+const open = () => conn ||= new Promise((res, rej) => {
+  const r = indexedDB.open('callout', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onsuccess = () => { r.result.onclose = () => { conn = null; }; res(r.result); };
+  r.onerror = () => { conn = null; rej(r.error); };
+});
+async function tx(mode, fn) {
+  const d = await open();
+  return new Promise((res, rej) => {
+    const t = d.transaction('kv', mode), q = fn(t.objectStore('kv'));
+    t.oncomplete = () => res(q.result); t.onerror = t.onabort = () => rej(t.error);
+  });
+}
+let onFail = () => {};
+export const onSaveError = f => { onFail = f; };
+export async function save(key) {
+  tell();
+  const value = structuredClone(db[key]);
+  try { await tx('readwrite', s => s.put(value, key)); failed = false; }
+  catch (e) {
+    conn = null; // iPhones sometimes drop the connection after a long time in the background
+    try { await tx('readwrite', s => s.put(value, key)); } catch { if (!failed) { failed = true; onFail(e); } }
+  }
+}
+export async function loadAll() {
+  for (const k of ['workouts', 'sessions', 'settings', 'active']) {
+    const v = await tx('readonly', s => s.get(k));
+    if (v != null) db[k] = k === 'settings' ? { ...DEFAULTS, ...v } : v;
+  }
+  navigator.storage?.persist?.().catch(() => {});
+}
+
+export const setting = (k, v) => { db.settings = { ...db.settings, [k]: v }; return save('settings'); };
+export const getWorkout = id => db.workouts.find(w => w.id === id);
+export function putWorkout(w) {
+  const i = db.workouts.findIndex(x => x.id === w.id);
+  db.workouts = i < 0 ? [w, ...db.workouts] : db.workouts.map(x => x.id === w.id ? w : x);
+  return save('workouts');
+}
+export const removeWorkout = id => { db.workouts = db.workouts.filter(w => w.id !== id); return save('workouts'); };
+export function putSession(s) {
+  const i = db.sessions.findIndex(x => x.id === s.id);
+  db.sessions = i < 0 ? [...db.sessions, s] : db.sessions.map(x => x.id === s.id ? s : x);
+  return save('sessions');
+}
+export const removeSession = id => { db.sessions = db.sessions.filter(s => s.id !== id); return save('sessions'); };
+export const setActive = a => { db.active = a; return save('active'); };
+
+export const backup = () => JSON.stringify({ app: 'callout', version: 1, at: Date.now(), workouts: db.workouts, sessions: db.sessions }, null, 1);
+
+const numOr = (v, d, max) => Number.isFinite(+v) && +v >= 0 && +v <= max ? +v : d;
+function cleanSession(s) {
+  if (!s || !Array.isArray(s.sets) || !Number.isFinite(s.start)) return null;
+  const sets = s.sets.filter(x => x && typeof x.name === 'string' && x.name).map(x => ({
+    name: x.name.slice(0, 60), kind: x.kind === 'time' ? 'time' : 'reps', weight: numOr(x.weight, 0, 2000), reps: numOr(x.reps, 0, 1000), secs: numOr(x.secs, 0, 7200),
+    load: ['pair', 'one', 'bw'].includes(x.load) ? x.load : 'one', perSide: !!x.perSide, ...(x.pr ? { pr: String(x.pr).slice(0, 8) } : {}),
+  }));
+  return sets.length ? { id: typeof s.id === 'string' ? s.id : uid(), workoutId: typeof s.workoutId === 'string' ? s.workoutId : null, name: String(s.name || 'Workout').slice(0, 60), start: s.start, end: numOr(s.end, s.start, 1e14), sets } : null;
+}
+/** Adds what is missing; never deletes or overwrites what is already here. */
+export async function restore(text) {
+  let d; try { d = JSON.parse(text); } catch { throw new Error("That file isn't a Callout backup."); }
+  if (d?.app !== 'callout') throw new Error("That file isn't a Callout backup.");
+  const have = new Set(db.workouts.map(w => w.id)), haveS = new Set(db.sessions.map(s => s.id));
+  const ws = (d.workouts || []).map(cleanWorkout).filter(w => w && !have.has(w.id));
+  const ss = (d.sessions || []).map(cleanSession).filter(s => s && !haveS.has(s.id));
+  db.workouts = [...db.workouts, ...ws]; db.sessions = [...db.sessions, ...ss];
+  await save('workouts'); await save('sessions');
+  return { workouts: ws.length, sessions: ss.length };
+}

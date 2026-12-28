@@ -58,7 +58,7 @@ Hold the dumbbells in front of your thighs; Pull up along your body to chest hei
 Dumbbell row | one arm row, single arm row, one-arm dumbbell row, db row, bent over dumbbell row | db+bench | one | reps side | Back, Biceps
 Flat back, pull towards your hip. / Pause at the top, then stretch at the bottom.
 Put one hand and knee on the bench; Pull the dumbbell to your hip; Lower until your arm is straight
-Bent-over row | bent over row, barbell row, two arm row, bent over rows | db | pair | reps | Back, Biceps
+Bent-over row | row, rows, bent over row, barbell row, two arm row, bent over rows | db | pair | reps | Back, Biceps
 Hinge at your hips, back flat. / Squeeze your shoulder blades together.
 Hinge forward with the dumbbells hanging; Row them to your lower ribs; Lower without rounding your back
 Chest-supported row | incline row, chest supported dumbbell row, seal row | db+bench | pair | reps | Back

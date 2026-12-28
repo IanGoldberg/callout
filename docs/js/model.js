@@ -1,0 +1,213 @@
+// Workouts: their shape, reading them from pasted text, and turning them into a list of steps.
+// workout = { id, name, blocks: [{ rounds, rest, items: [item] }] }
+// item    = { name, kind: 'reps'|'time', target: number|number[], hi?, perSide?, weight? }
+// One item in a block is straight sets, two is a superset, three or more is a circuit.
+import { findExercise } from './library.js';
+
+export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+export const TRANSITION = 10;
+
+export function infoFor(name) { return findExercise(name); }
+/** pair = weight is per dumbbell, one = a single weight, bw = no weight asked */
+export function loadOf(item) {
+  if (item.load) return item.load;
+  const e = findExercise(item.name);
+  if (e) return e.load === 'bw' && item.weight > 0 ? 'one' : e.load;
+  return item.kind === 'time' && !item.weight ? 'bw' : 'one';
+}
+export const targetAt = (item, round) => Array.isArray(item.target) ? item.target[Math.min(round, item.target.length - 1)] : item.target;
+
+export function newItem(name, over = {}) {
+  const e = findExercise(name);
+  const kind = over.kind || e?.kind || 'reps';
+  return { name: e?.name || tidy(name), kind, target: kind === 'time' ? 30 : 10, ...(e?.perSide ? { perSide: true } : {}), ...over };
+}
+export const newBlock = (item, over = {}) => ({ rounds: 3, rest: 90, items: [item], ...over });
+const tidy = s => { s = s.trim().replace(/\s+/g, ' '); return s ? s[0].toUpperCase() + s.slice(1) : s; };
+
+const clampInt = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+/** Clean anything that came from outside (a link, a backup) into a safe workout, or return null. */
+export function cleanWorkout(w) {
+  if (!w || typeof w !== 'object' || !Array.isArray(w.blocks)) return null;
+  const blocks = w.blocks.slice(0, 40).map(b => {
+    if (!b || !Array.isArray(b.items)) return null;
+    const items = b.items.slice(0, 12).map(i => {
+      if (!i || typeof i.name !== 'string' || !i.name.trim()) return null;
+      const kind = i.kind === 'time' ? 'time' : 'reps', max = kind === 'time' ? 3600 : 300;
+      const one = v => clampInt(v, 1, max, kind === 'time' ? 30 : 10);
+      const out = { name: tidy(i.name).slice(0, 60), kind, target: Array.isArray(i.target) && i.target.length ? i.target.slice(0, 20).map(one) : one(i.target) };
+      if (i.hi && !Array.isArray(out.target) && one(i.hi) > out.target) out.hi = one(i.hi);
+      if (i.perSide) out.perSide = true;
+      const wt = Number(i.weight); if (wt > 0 && wt < 1000) out.weight = Math.round(wt * 4) / 4;
+      if (['pair', 'one', 'bw'].includes(i.load)) out.load = i.load;
+      return out;
+    }).filter(Boolean);
+    return items.length ? { rounds: clampInt(b.rounds, 1, 20, 3), rest: clampInt(b.rest, 0, 900, 60), items } : null;
+  }).filter(Boolean);
+  if (!blocks.length) return null;
+  return { id: typeof w.id === 'string' ? w.id : uid(), name: (typeof w.name === 'string' && tidy(w.name) || 'Workout').slice(0, 60), blocks, ...(w.note ? { note: String(w.note).slice(0, 300) } : {}) };
+}
+
+/* ---------- Reading pasted text ---------- */
+const secs = (n, u) => Math.round(parseFloat(n) * (/^m/i.test(u || '') ? 60 : 1));
+const T = '(\\d+(?:\\.\\d+)?)\\s*(seconds?|secs?|s|minutes?|mins?|m)\\b';
+
+// "Lateral raise 12" is a set of 12; "Day 2" and "Garage 20" are titles
+const trailingOk = s => /^ [-*•]/.test(s) || !!findExercise(s.replace(/[\d\s-]+$/, ''));
+
+function parseLine(raw) {
+  let s = ` ${raw} `.replace(/[×✕]/g, 'x').replace(/[–—]/g, '-').replace(/\s+/g, ' ');
+  const found = { any: false };
+  const take = (re, fn) => { const m = s.match(re); if (!m) return false; if (fn(m) === false) return false; s = s.slice(0, m.index) + ' ~ ' + s.slice(m.index + m[0].length); return true; };
+
+  // Rest
+  const rest = m => { found.rest = m[1].includes(':') ? m[1].split(':').reduce((a, b) => a * 60 + +b, 0) : secs(m[1], m[2]); };
+  take(/\brest(?:ing)?(?: for| of|:)? (\d+:\d\d)()/i, rest) || take(new RegExp(`\\brest(?:ing)?(?: for| of|:| period)? ?${T}`, 'i'), rest)
+    || take(new RegExp(`${T} ?(?:of )?rest\\b`, 'i'), rest) || take(/\brest:? (\d+)()\b/i, rest);
+
+  // Each side
+  if (take(/\(?(?:\b(?:per|each|on each|every|\/) ?(?:side|leg|arm|hand)\b|\/ ?(?:side|leg|arm)\b|\be\/s\b|\b(?:ea|each)\b\.?)\)?/i, m => { if (/hand/i.test(m[0])) return false; })) found.perSide = true;
+  take(/\b(?:per|each) hand\b/i, () => {});
+
+  // Weight, before sets so "135 lbs" is not mistaken for reps
+  const wt = m => { found.weight = parseFloat(m[1]) * (/k/i.test(m[2] || '') ? 2.20462 : 1); found.weight = Math.round(found.weight * 2) / 2; };
+  take(/(?:@|\bat|\bwith|\busing)? ?(\d+(?:\.\d+)?) ?(lbs?|pounds?|#|kgs?|kilos?)(?![a-z])\.?(?: (?:db|dbs|dumbbells?|kb|kettlebell)\b)?/i, wt) || take(/@ ?(\d+(?:\.\d+)?)()\b(?! ?(?:s|sec|min|rpe|%))/i, wt);
+  take(/@? ?(?:rpe|rir) ?\d+(?:\.\d)?|\d+ ?% ?(?:1rm)?/i, () => {});
+
+  const setReps = (a, b) => {
+    found.any = true; found.rounds = +a;
+    const m = b.trim();
+    if (/[,/]/.test(m)) { found.target = m.split(/[,/]/).map(Number); if (found.target.length === 1) found.target = found.target[0]; }
+    else if (m.includes('-')) { const [lo, hi] = m.split('-').map(Number); found.target = Math.min(lo, hi); found.hi = Math.max(lo, hi); }
+    else found.target = +m;
+  };
+  const N = '(\\d{1,3}(?: ?- ?\\d{1,3}|(?: ?[,/] ?\\d{1,3}\\b(?! ?(?:sets|x)))+)?)';
+  const timed = m => { found.any = true; found.rounds = +m[1]; found.kind = 'time'; found.target = secs(m[2], m[3]); };
+  take(new RegExp(`\\b(\\d{1,2}) ?(?:x|sets?(?: of| x|,)?|rounds?(?: of)?) ?${T}`, 'i'), timed)
+    || take(new RegExp(`\\b(\\d{1,2}) ?(?:x|\\*) ?${N}(?: ?reps?\\b)?`, 'i'), m => setReps(m[1], m[2].replace(/ /g, '')))
+    || take(new RegExp(`\\b(\\d{1,2}) ?(?:sets?|rounds?)(?: of|,| x|:)* ?${N}(?: ?reps?\\b)?`, 'i'), m => setReps(m[1], m[2].replace(/ /g, '')))
+    || take(/\b(\d{1,3}) reps?(?:,| x| for)? (\d{1,2}) (?:sets?|rounds?)\b/i, m => setReps(m[2], m[1]));
+  if (!found.any) {
+    take(/\b(\d{1,2}) ?(?:sets?|rounds?)\b/i, m => { found.any = true; found.rounds = +m[1]; });
+    take(new RegExp(T, 'i'), m => { found.any = true; found.kind = 'time'; found.target = secs(m[1], m[2]); })
+      || take(/\b(?:x ?)?(\d{1,3})(?: ?- ?(\d{1,3}))? ?(?:reps?|x)\b/i, m => { found.any = true; found.target = +m[1]; if (m[2]) found.hi = +m[2]; })
+      || take(/\bx ?(\d{1,3})\b/i, m => { found.any = true; found.target = +m[1]; })
+      || (trailingOk(s) && take(/ (\d{1,3})(?: ?- ?(\d{1,3}))? *$/, m => { found.any = true; found.target = +m[1]; if (m[2]) found.hi = +m[2]; }))
+      || take(/^ (?:[-*•] ?)?(\d{1,3}) (?=[a-z])/i, m => { found.any = true; found.target = +m[1]; });
+  } else if (found.target === undefined) {
+    take(/\b(\d{1,3}) ?reps?\b/i, m => { found.target = +m[1]; });
+  }
+  if (/\b(amrap|to failure|max reps|failure)\b/i.test(s)) { found.any = true; s = s.replace(/\b(?:x ?)?(amrap|to failure|max reps|failure)\b/i, ' '); }
+
+  // What is left is the name
+  let name = s.replace(/^\s*(?:[-*•·]+|\(?\d{1,2}[.)](?!\d)|[A-Z]\d{0,2}[.):]|[A-Z]\d\b)\s*/, ' ');
+  name = name.replace(/\([^)]*\)/g, ' ').split('~').map(x => x.replace(/^[\s,:;@|.\-x]+|[\s,:;@|.\-]+$/g, '').replace(/^(?:of|for|at|with|then)\b|\b(?:of|for|at|with|then|sets|reps)$/gi, '').trim())
+    .filter(x => /[a-z]{2}/i.test(x)).sort((a, b) => (findExercise(b) ? 1 : 0) - (findExercise(a) ? 1 : 0) || b.length - a.length)[0] || '';
+  found.name = tidy(name);
+  found.tag = raw.match(/^\s*(?:[-*•]\s*)?([A-Z])\d[.):\s]/)?.[1] || null;
+  return found;
+}
+
+/**
+ * Read one or more workouts from loose text. Returns [workout].
+ * A line with no numbers that is not a known exercise is a workout title.
+ */
+export function parseWorkoutText(text) {
+  const out = []; let w = null, group = null, defRest = null, blank = true, lastTag = null;
+  const start = name => { w = { id: uid(), name: name || 'My workout', blocks: [] }; out.push(w); group = null; defRest = null; lastTag = null; };
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
+    const line = raw.trim();
+    if (!line) { blank = true; if (group?.items.length) group = null; lastTag = null; continue; }
+    const bare = line.replace(/^#+\s*/, '').replace(/^\*+|\*+$/g, '').replace(/:\s*$/, '').trim();
+    // Group header: "Superset", "Circuit, 3 rounds, rest 60s", "4 rounds:"
+    const head = bare.match(/^(super ?set|giant set|circuit|tri-?set|emom|finisher circuit)\b(.*)$/i) || (/^\d{1,2} ?rounds?\b(?! of \d)/i.test(bare) && !/[a-z]{3}/i.test(bare.replace(/\b(rounds?|rest|seconds?|secs?|minutes?|mins?|between|for|of|each|x|the|following)\b/gi, '')) ? [bare, '', bare] : null);
+    if (head && !(head[1] && /[x×]\s?\d/.test(bare) && /[+&]/.test(bare))) {
+      if (!w) start();
+      const r = head[2].match(/(\d{1,2}) ?(?:rounds?|sets?|x)|x ?(\d{1,2})/i), p = parseLine(head[2]);
+      group = { rounds: +(r?.[1] || r?.[2] || 3), rest: p.rest ?? defRest ?? 60, items: [], fixed: !!r };
+      w.blocks.push(group); blank = false; lastTag = null; continue;
+    }
+    const p = parseLine(bare);
+    if (!p.any && p.rest !== undefined && !/[a-z]{3}/i.test(p.name.replace(/between|sets?|all|exercises?|rounds?/gi, ''))) {
+      const b = w?.blocks.at(-1); if (b) b.rest = p.rest; else defRest = p.rest; continue;
+    }
+    if (!p.any && !findExercise(p.name)) {
+      if (/^(warm[- ]?up|cool[- ]?down|main( set)?|finisher|accessor(y|ies)|strength|notes?)$/i.test(bare)) { group = null; continue; }
+      const name = tidy(bare).slice(0, 60);
+      if (/[a-z]/i.test(name) && name.split(' ').length <= 8) start(name);
+      blank = false; continue;
+    }
+    if (!p.name) continue;
+    if (!w) start();
+    const names = p.name.split(/\s*(?:\+|&| superset(?:ted)? with | into )\s*/i).filter(Boolean);
+    const items = names.map(n => newItem(n, clean({
+      kind: p.kind, target: p.target, hi: p.hi, weight: p.weight || undefined, perSide: p.perSide || undefined,
+    })));
+    for (const it of items) if (it.kind === 'reps' && findExercise(it.name)?.kind === 'time' && p.target === undefined) it.kind = 'time';
+    if (group) {
+      if (p.rounds && !group.fixed) { group.rounds = p.rounds; group.fixed = true; }
+      if (p.rest !== undefined) group.rest = p.rest;
+      group.items.push(...items);
+    } else if (p.tag && p.tag === lastTag && w.blocks.length) {
+      const b = w.blocks.at(-1); b.items.push(...items); if (p.rest !== undefined) b.rest = p.rest;
+    } else {
+      w.blocks.push({ rounds: p.rounds || (Array.isArray(p.target) ? p.target.length : 3), rest: p.rest ?? defRest ?? 90, items });
+    }
+    lastTag = p.tag; blank = false;
+  }
+  return out.map(cleanWorkout).filter(Boolean);
+}
+const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+
+/* ---------- Steps, time, words ---------- */
+/** Every set in order. rest = seconds after it. */
+export function expand(workout) {
+  const steps = [];
+  workout.blocks.forEach((b, bi) => {
+    for (let r = 0; r < b.rounds; r++) b.items.forEach((it, ii) => {
+      const lastItem = ii === b.items.length - 1;
+      steps.push({
+        key: `${bi}.${ii}`, block: bi, round: r, rounds: b.rounds, group: b.items.length,
+        name: it.name, kind: it.kind, target: targetAt(it, r), hi: it.hi || null, perSide: !!it.perSide,
+        weight: it.weight || 0, load: loadOf(it), rest: lastItem ? b.rest : Math.min(TRANSITION, b.rest || TRANSITION),
+      });
+    });
+  });
+  return steps;
+}
+
+export function estimateMinutes(workout, setup = 15) {
+  const s = expand(workout);
+  let t = setup;
+  s.forEach((x, i) => { t += (x.kind === 'time' ? x.target : x.target * 3.2) * (x.perSide ? 2 : 1); if (i < s.length - 1) t += Math.max(x.rest, 8); });
+  return Math.max(1, Math.round(t / 60));
+}
+
+export const fmtSecs = s => s >= 60 ? (s % 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s / 60} min`) : `${s} sec`;
+export const fmtW = n => String(Math.round(n * 100) / 100);
+export function describe(item, rounds) {
+  const t = item.kind === 'time' ? (Array.isArray(item.target) ? item.target.map(fmtSecs).join(', ') : fmtSecs(item.target))
+    : Array.isArray(item.target) ? item.target.join(', ') : item.hi ? `${item.target}-${item.hi}` : item.target;
+  return `${rounds ? `${rounds} × ` : ''}${t}${!rounds && item.kind !== 'time' ? ' reps' : ''}${item.perSide ? ' each side' : ''}${item.weight ? ` · ${fmtW(item.weight)} lb` : ''}`;
+}
+export const blockLabel = b => b.items.length === 1 ? null : b.items.length === 2 ? 'Superset' : 'Circuit';
+
+/** Workout back to text that parseWorkoutText can read. */
+export function toText(w) {
+  const L = [w.name, ''];
+  for (const b of w.blocks) {
+    const line = (it, r) => {
+      const t = it.kind === 'time' ? `${it.target}s` : Array.isArray(it.target) ? it.target.join(',') : it.hi ? `${it.target}-${it.hi}` : it.target;
+      return `${it.name} ${r ? `${r}x${t}` : it.kind === 'time' ? t : `${t} reps`}${it.perSide ? ' each side' : ''}${it.weight ? ` @ ${fmtW(it.weight)} lb` : ''}`;
+    };
+    if (b.items.length > 1) { L.push(`${blockLabel(b)}, ${b.rounds} rounds, rest ${b.rest}s`); b.items.forEach(i => L.push(`- ${line(i)}`)); L.push(''); }
+    else L.push(`${line(b.items[0], b.rounds)}, rest ${b.rest}s`);
+  }
+  return L.join('\n').trim();
+}
+
+export function equipmentOf(w) {
+  const s = new Set();
+  for (const b of w.blocks) for (const i of b.items) for (const e of findExercise(i.name)?.equip || []) if (e !== 'bw') s.add(e);
+  return [...s];
+}

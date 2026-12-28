@@ -36,7 +36,7 @@ $('go').onclick = async () => {
     await L.openMic();
     $('msg').textContent = 'Downloading the voice engine (about 45 MB, one time)…';
     const a = performance.now();
-    await Promise.all([L.load(), A.loadVoice('check')]);
+    await Promise.all([L.load(), A.loadVoice('nora')]);
     log.push('engine ready in ' + ((performance.now() - a) / 1000).toFixed(1) + 's');
     try { await navigator.wakeLock?.request('screen'); log.push('screen stays on: yes'); } catch (e) { log.push('screen stays on: no'); }
     $('intro').hidden = true; $('test').hidden = false;

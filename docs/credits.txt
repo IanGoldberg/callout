@@ -1,0 +1,5 @@
+Callout uses:
+- Vosk and vosk-browser, speech recognition (Apache 2.0), and the vosk-model-small-en-us-0.15 model (Apache 2.0)
+- Kokoro-82M, which recorded the coach's voices (Apache 2.0)
+- Preact (MIT) and htm (Apache 2.0)
+- Barlow and Barlow Condensed fonts (SIL Open Font License)
