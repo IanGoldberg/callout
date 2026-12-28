@@ -13,6 +13,7 @@ async function readCode(image) {
 export const plainCode = c => c.replace(/\D/g, '').replace(/^0+/, '');
 
 const n = v => Number.isFinite(+v) && +v >= 0 ? +v : null;
+const r1 = v => Math.round((n(v) ?? 0) * 10) / 10;
 /** Open Food Facts' answer as one of our foods. Null when the product has no usable nutrition. */
 export function fromPackage(code, product) {
   const u = product?.nutriments || {}, brand = product?.brands?.split(',')[0]?.trim() || '', title = product?.product_name?.trim() || '';
@@ -20,7 +21,7 @@ export function fromPackage(code, product) {
   const kcal = n(u['energy-kcal_100g']) ?? (n(u.energy_100g) !== null ? u.energy_100g / 4.184 : null);
   if (!name || kcal === null || kcal > 950) return null;
   const g = n(product.serving_quantity);
-  return { key: `b${plainCode(code)}`, barcode: plainCode(code), name, kcal: Math.round(kcal), p: n(u.proteins_100g) ?? 0, c: n(u.carbohydrates_100g) ?? 0, f: n(u.fat_100g) ?? 0, portions: g > 0 && g < 2000 ? [['1 serving', Math.round(g * 10) / 10]] : [] };
+  return { key: `b${plainCode(code)}`, barcode: plainCode(code), name, kcal: Math.round(kcal), p: r1(u.proteins_100g), c: r1(u.carbohydrates_100g), f: r1(u.fat_100g), portions: g > 0 && g < 2000 ? [['1 serving', Math.round(g * 10) / 10]] : [] };
 }
 export async function lookUp(code) {
   const mine = db.foods.find(f => f.barcode === plainCode(code));

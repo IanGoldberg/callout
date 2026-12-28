@@ -2,11 +2,12 @@
 
 Usage: python build_foods.py sr_legacy_csv_dir fndds_csv_dir
 Each food is [name, calories, protein, carbs, fat, [[portion, grams], ...]] per 100 g.
-SR Legacy (April 2018) covers ingredients; FNDDS covers dishes as people eat them.
+SR Legacy (April 2018) covers ingredients; FNDDS (October 2024) covers dishes as people eat them.
 """
 import csv, glob, json, os, re, sys
 here = os.path.dirname(os.path.abspath(__file__))
 KCAL, PROT, CARB, FAT = "1008", "1003", "1005", "1004"
+OLD_ID = {"208": KCAL, "203": PROT, "205": CARB, "204": FAT}  # the survey download numbers its nutrients the older way
 FDP = " (Includes foods for USDA's Food Distribution Program)"
 
 def rows(d, f): return csv.DictReader(open(f"{d}/{f}.csv", encoding="utf-8"))
@@ -30,7 +31,8 @@ def load(d, survey):
         if c in ("3", "27") or re.search(r"\b(infant|baby food|babyfood|human milk|Milk, human|as ingredient|Industrial)\b", r["description"], re.I): continue
         foods[r["fdc_id"]] = r["description"].replace(FDP, "").strip()
     for r in rows(d, "food_nutrient"):
-        if r["nutrient_id"] in (KCAL, PROT, CARB, FAT) and r["fdc_id"] in foods: nut.setdefault(r["fdc_id"], {})[r["nutrient_id"]] = float(r["amount"])
+        n = OLD_ID.get(r["nutrient_id"], r["nutrient_id"]) if survey else r["nutrient_id"]
+        if n in (KCAL, PROT, CARB, FAT) and r["fdc_id"] in foods: nut.setdefault(r["fdc_id"], {})[n] = float(r["amount"])
     for r in rows(d, "food_portion"):
         g = float(r["gram_weight"] or 0)
         if g > 0 and r["fdc_id"] in foods and "not specified" not in r["portion_description"]: por.setdefault(r["fdc_id"], []).append((int(r["seq_num"] or 0), portion(r, units), r1(g)))
