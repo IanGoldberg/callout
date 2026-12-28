@@ -233,4 +233,6 @@ a.btn{color:inherit;text-decoration:none}a.btn.go{color:var(--on-go)}a.note.row{
 .two .btn{padding-left:10px;padding-right:10px}@media (max-width:360px){.quick button{font-size:14px;min-width:0}.two .btn{font-size:16px;gap:7px}}
 .list .row>.t:is(a,button){min-height:48px;display:flex;flex-direction:column;justify-content:center}
 .keep{min-width:48px}
-.sheet .sec .head{margin-right:0}
+.sheet .sec .head{position:static;margin:0;padding:0}
+.week i.plan,.day.plan{background:none;box-shadow:inset 0 0 0 2px var(--c);color:var(--ink)}.week .now i.plan{box-shadow:inset 0 0 0 2px var(--ink)}.day.plan{line-height:1.1}.day.plan .i{width:18px;height:18px}.day.plan .i+.i{width:15px;height:15px}.day.plan.now{box-shadow:inset 0 0 0 2px var(--ink)}
+.next>.btn{align-self:stretch}.note.row>.i:first-child{flex:none}

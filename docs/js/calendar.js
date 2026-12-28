@@ -5,13 +5,13 @@ import { dayKey as foodDay, byDay as foodByDay, total, amountText } from './nutr
 
 const dayKey = d => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 /** Months from now back to the first session: [{ name, blanks, count, days: [{ n, date, sessions, today, future }] }] */
-export function months(sessions, now = Date.now(), eaten = []) {
+export function months(sessions, now = Date.now(), eaten = [], planOn = null) {
   const byDay = new Map(), out = [], end = new Date(now); let first = now;
   for (const s of [...sessions].sort((a, b) => a.start - b.start)) { const k = dayKey(new Date(s.start)); byDay.set(k, [...(byDay.get(k) || []), s]); first = Math.min(first, s.start); }
   const food = foodByDay(eaten); for (const x of eaten) first = Math.min(first, x.at);
   const stop = new Date(first);
   for (let y = end.getFullYear(), m = end.getMonth(); y > stop.getFullYear() || (y === stop.getFullYear() && m >= stop.getMonth()); m ? m-- : (y--, m = 11)) {
-    const days = Array.from({ length: new Date(y, m + 1, 0).getDate() }, (_, i) => { const date = new Date(y, m, i + 1); return { n: i + 1, date, sessions: byDay.get(dayKey(date)) || [], food: food.get(foodDay(date)) || null, today: dayKey(date) === dayKey(end), future: date > end }; });
+    const days = Array.from({ length: new Date(y, m + 1, 0).getDate() }, (_, i) => { const date = new Date(y, m, i + 1); const key = foodDay(date), ahead = key >= foodDay(end) && planOn?.(key).workout, did = byDay.get(dayKey(date)) || []; return { n: i + 1, date, plan: ahead && !did.some(s => s.workoutId === ahead.id) ? ahead : null, sessions: byDay.get(dayKey(date)) || [], food: food.get(foodDay(date)) || null, today: dayKey(date) === dayKey(end), future: date > end }; });
     out.push({ key: `${y}-${m}`, name: new Date(y, m, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }), blanks: (new Date(y, m, 1).getDay() + 6) % 7, count: days.reduce((a, d) => a + d.sessions.length, 0), days });
   }
   return out;
@@ -20,23 +20,24 @@ export function months(sessions, now = Date.now(), eaten = []) {
 const dateName = d => d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
 function Day({ d, onPick }) {
   const n = d.sessions.length, now = d.today ? 'now' : '';
-  if (!n && !d.food) return html`<span class=${`day ${now} ${d.future ? 'later' : ''}`}>${d.n}</span>`;
-  const looks = d.sessions.map(lookOf), label = `${dateName(d.date)}: ${[...d.sessions.map(s => s.name), ...(d.food ? ['meals'] : [])].join(', ')}`;
-  return html`<button class=${`day ${n ? `on c${looks[0].color}` : 'fed'} ${now}`} aria-label=${label} onClick=${() => onPick(d)}><span>${d.n}</span><em>${n > 1 ? html`<b>${`×${n}`}</b>` : n ? html`<${Glyph} n=${looks[0].icon} />` : null}${d.food && html`<${Icon} n="fork" />`}</em></button>`;
+  if (!n && !d.food && !d.plan) return html`<span class=${`day ${now} ${d.future ? 'later' : ''}`}>${d.n}</span>`;
+  const looks = d.sessions.map(lookOf), label = `${dateName(d.date)}: ${[...d.sessions.map(s => s.name), ...(d.food ? ['meals'] : []), ...(d.plan ? [`${d.plan.name} planned`] : [])].join(', ')}`;
+  return html`<button class=${`day ${n ? `on c${looks[0].color}` : d.plan ? `plan c${lookOf(d.plan).color}` : 'fed'} ${now}`} aria-label=${label} onClick=${() => onPick(d)}><span>${d.n}</span><em>${n > 1 ? html`<b>${`×${n}`}</b>` : n ? html`<${Glyph} n=${looks[0].icon} />` : d.plan ? html`<${Glyph} n=${lookOf(d.plan).icon} />` : null}${d.food && html`<${Icon} n="fork" />`}</em></button>`;
 }
 
 const clock = t => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), whole = n => Math.round(n).toLocaleString('en-US');
 /** Everything done and eaten on one day. */
-function DaySheet({ d, onMeal, onClose }) {
+function DaySheet({ d, onMeal, onChange, onClose }) {
   const t = d.food && total(d.food);
-  return html`<${Sheet} title=${when(d.date.getTime())} onClose=${onClose}>
+  return html`<${Sheet} title=${d.future ? d.date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : when(d.date.getTime())} onClose=${onClose}>
     ${d.sessions.length ? html`<section class="sec"><h3>${d.sessions.length === 1 ? 'Workout' : 'Workouts'}</h3><ul class="list">${d.sessions.map(s => html`<li><a class="row" href=${`#/log/${s.id}`}><${Tile} of=${s} /><span class="t"><b>${s.name}</b><span class="s">${clock(s.start)} · ${s.sets.length} ${s.sets.length === 1 ? 'set' : 'sets'}</span></span><${Icon} n="right" /></a></li>`)}</ul></section>` : null}
+    ${d.plan && html`<section class="sec"><h3>Planned</h3><ul class="list"><li><a class="row" href=${`#/w/${d.plan.id}`}><${Tile} of=${d.plan} /><span class="t"><b>${d.plan.name}</b></span><${Icon} n="right" /></a></li></ul><button class="btn" onClick=${onChange}>Change this day</button></section>`}
     ${d.food && html`<section class="sec"><div class="head"><h3>Meals</h3><span class="soft num">${whole(t.kcal)} cal · ${whole(t.p)} g protein</span></div><ul class="list">${[...d.food].sort((a, b) => a.at - b.at).map(x => html`<li key=${x.id}><button class="row" onClick=${() => onMeal(x)}><span class="t"><b>${x.name}</b><span class="s num">${clock(x.at)} · ${amountText(x)} · ${whole(x.kcal)} cal</span></span><${Icon} n="right" /></button></li>`)}</ul><a class="btn" href=${`#/meals/${foodDay(d.date)}`}>Open in Meals</a></section>`}</${Sheet}>`;
 }
 
 /** entry: the panel that shows one meal, passed in so this file stays free of the Meals tab. */
-export function Calendar({ sessions, eaten = [], entry }) {
-  const all = months(sessions, Date.now(), eaten), [shown, setShown] = useState(12), [pick, setPick] = useState(null), [meal, setMeal] = useState(null);
+export function Calendar({ sessions, eaten = [], entry, planOn, picker }) {
+  const all = months(sessions, Date.now(), eaten, planOn), [shown, setShown] = useState(12), [pick, setPick] = useState(null), [meal, setMeal] = useState(null), [change, setChange] = useState(false);
   // Looked up again each time, so an edited or deleted meal shows right away
   const day = pick && all.flatMap(m => m.days).find(d => +d.date === pick);
   const names = new Map(); for (const s of [...sessions].sort((a, b) => b.start - a.start)) { const k = s.workoutId || s.name; names.has(k) ? names.get(k).n++ : names.set(k, { s, n: 1 }); }
@@ -45,5 +46,5 @@ export function Calendar({ sessions, eaten = [], entry }) {
     ${all.slice(0, shown).map(m => html`<section class="month" key=${m.key} aria-label=${m.name}><div class="head"><h2>${m.name}</h2><span class="soft">${m.count ? `${m.count} ${m.count === 1 ? 'workout' : 'workouts'}` : 'No workouts'}</span></div>
       <div class="days"><i>M</i><i>T</i><i>W</i><i>T</i><i>F</i><i>S</i><i>S</i>${Array.from({ length: m.blanks }, () => html`<s></s>`)}${m.days.map(d => html`<${Day} d=${d} onPick=${d => setPick(+d.date)} />`)}</div></section>`)}
     ${all.length > shown && html`<button class="btn" onClick=${() => setShown(shown + 12)}>Show earlier months</button>`}
-    ${meal ? html`<${entry} x=${meal} onClose=${() => setMeal(null)} />` : day && (day.sessions.length || day.food) ? html`<${DaySheet} d=${day} onMeal=${setMeal} onClose=${() => setPick(null)} />` : null}`;
+    ${change ? html`<${picker} date=${foodDay(day.date)} onClose=${() => setChange(false)} />` : meal ? html`<${entry} x=${meal} onClose=${() => setMeal(null)} />` : day && (day.sessions.length || day.food || day.plan) ? html`<${DaySheet} d=${day} onMeal=${setMeal} onChange=${() => setChange(true)} onClose=${() => setPick(null)} />` : null}`;
 }

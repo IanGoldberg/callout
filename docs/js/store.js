@@ -2,6 +2,7 @@
 import { cleanWorkout, uid } from './model.js';
 import { findExercise, norm } from './library.js';
 import { cleanFood, cleanItem, cleanMeal } from './nutrition.js';
+import { cleanPlan } from './schedule.js';
 
 export const DEFAULTS = {
   coach: 'nora', logging: 'voice', mic: 'natural', silentOk: false, setup: 20, pace: 0, inc: 5, suggest: true, cues: true,
@@ -9,7 +10,8 @@ export const DEFAULTS = {
 };
 // eaten = the food log, foods = your own and scanned foods, saved = meals and recipes, body = weigh-ins, goals = daily goals, cook = a meal being cooked
 const FOOD = { eaten: [], foods: [], saved: [], body: [], goals: null, cook: null };
-export const db = { ...FOOD, notes: {}, workouts: [], sessions: [], settings: { ...DEFAULTS }, active: null };
+// plan = the workout schedule, see schedule.js
+export const db = { ...FOOD, plan: null, notes: {}, workouts: [], sessions: [], settings: { ...DEFAULTS }, active: null };
 const subs = new Set();
 export const subscribe = f => { subs.add(f); return () => subs.delete(f); };
 const tell = () => subs.forEach(f => f());
@@ -41,7 +43,7 @@ export async function save(key) {
   }
 }
 export async function loadAll() {
-  for (const k of ['workouts', 'sessions', 'settings', 'active', 'notes', ...Object.keys(FOOD)]) {
+  for (const k of ['workouts', 'sessions', 'settings', 'active', 'notes', 'plan', ...Object.keys(FOOD)]) {
     const v = await tx('readonly', s => s.get(k));
     if (v != null) db[k] = k === 'settings' ? { ...DEFAULTS, ...v } : v;
   }
@@ -73,7 +75,7 @@ export function putSession(s) {
 export const removeSession = id => { db.sessions = db.sessions.filter(s => s.id !== id); return save('sessions'); };
 export const setActive = a => { db.active = a; return save('active'); };
 
-export const backup = () => JSON.stringify({ app: 'repcheck', version: 1, at: Date.now(), workouts: db.workouts, sessions: db.sessions, notes: db.notes, eaten: db.eaten, foods: db.foods, saved: db.saved, body: db.body, goals: db.goals }, null, 1);
+export const backup = () => JSON.stringify({ app: 'repcheck', version: 1, at: Date.now(), workouts: db.workouts, sessions: db.sessions, notes: db.notes, plan: db.plan, eaten: db.eaten, foods: db.foods, saved: db.saved, body: db.body, goals: db.goals }, null, 1);
 
 const numOr = (v, d, max) => Number.isFinite(+v) && +v >= 0 && +v <= max ? +v : d;
 function cleanSession(s) {
@@ -95,6 +97,7 @@ export async function restore(text) {
   const notes = Object.entries(d.notes || {}).filter(([k, v]) => typeof v === 'string' && k.length < 80).map(([k, v]) => [k, v.slice(0, 160)]);
   db.notes = { ...Object.fromEntries(notes), ...db.notes };
   await save('workouts'); await save('sessions'); await save('notes');
+  const plan = cleanPlan(d.plan); if (!db.plan && plan) { db.plan = plan; await save('plan'); }
   const add = async (key, clean) => {
     const have = new Set(db[key].map(x => x.id || x.key)), n = (Array.isArray(d[key]) ? d[key] : []).map(clean).filter(x => x && !have.has(x.id || x.key));
     if (n.length) { db[key] = [...db[key], ...n]; await save(key); } return n.length;
@@ -118,5 +121,6 @@ export const putMeal = m => put('saved', m);
 export const removeMeal = id => drop('saved', id);
 export const weighIn = (id, lb) => put('body', { id, lb });
 export const removeWeighIn = id => drop('body', id);
+export const setPlan = p => { db.plan = p; return save('plan'); };
 export const setGoals = g => { db.goals = g; return save('goals'); };
 export const setCook = c => { db.cook = c; return save('cook'); };
