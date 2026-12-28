@@ -14,12 +14,12 @@ export async function phone(opts = {}) {
 }
 
 /** Skip the welcome screens and load some saved data before the app starts. */
-export async function seed(p, { settings = {}, workouts = [], sessions = [], active = null } = {}) {
+export async function seed(p, { settings = {}, workouts = [], sessions = [], active = null, ...more } = {}) {
   await p.page.goto(p.site.url + 'manifest.webmanifest');
   await p.page.evaluate(d => new Promise((res, rej) => {
     const r = indexedDB.open('callout', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onerror = rej;
     r.onsuccess = () => { const t = r.result.transaction('kv', 'readwrite'); for (const k in d) t.objectStore('kv').put(d[k], k); t.oncomplete = () => { r.result.close(); res(); }; };
-  }), { settings: { onboarded: true, ...settings }, workouts, sessions, active });
+  }), { settings: { onboarded: true, ...settings }, workouts, sessions, active, ...more });
   await p.page.goto(p.site.url);
   await p.page.waitForSelector('h1');
 }
@@ -42,3 +42,12 @@ export function history(n = 8) {
   return out;
 }
 export const GARAGE = { id: 'w1', name: 'Garage day', blocks: [{ rounds: 2, rest: 30, items: [{ name: 'Goblet squat', kind: 'reps', target: 8, hi: 12 }] }, { rounds: 2, rest: 30, items: [{ name: 'Dumbbell bench press', kind: 'reps', target: 8, weight: 40 }, { name: 'Plank', kind: 'time', target: 20 }] }] };
+
+/** A stand-in for the everyday foods, for seeding a food log. */
+export const CHICKEN = { key: 'cchicken breast', name: 'Chicken breast', kcal: 157, p: 32.1, c: 0, f: 3.2, portions: [['1 cup, chopped', 140]] };
+export const OATS = { key: 'coats', name: 'Oats', kcal: 379, p: 13.2, c: 67.7, f: 6.5, portions: [['1 cup', 81]] };
+const ate = (id, food, grams, at) => ({ id, at, name: food.name, amount: grams, unit: 'g', grams, kcal: food.kcal * grams / 100, p: food.p * grams / 100, c: food.c * grams / 100, f: food.f * grams / 100, food });
+export const GOALS = { kcal: 2550, p: 145, f: 80, c: 315 };
+/** Food for the last n days including today, enough protein for the goal every day but today. */
+export const eatenDays = (n = 6) => Array.from({ length: n }, (_, i) => { const d = new Date(); d.setHours(0, 5, 0, 0); d.setDate(d.getDate() - i); return i ? [ate(`c${i}`, CHICKEN, 420, +d), ate(`o${i}`, OATS, 160, +d)] : [ate('c0', CHICKEN, 200, +d), ate('o0', OATS, 80, +d)]; }).flat();
+export const BOWL = { id: 'm1', name: 'Chicken and oats', servings: 2, items: eatenDays(1).map(({ id, at, ...x }) => x) };

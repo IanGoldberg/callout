@@ -12,6 +12,8 @@ import { ExerciseNote, Editor, Paste, RestSheet, RestRow, restLabel, ALL_REST } 
 import { Chart } from './chart.js';
 import { Calendar } from './calendar.js';
 import { Tile, Glyph, lookOf } from './look.js';
+import { Meals, AddFood, Saved, MealView, GetMeal, Goals, Trends } from './meals.js';
+import { CookPlan, CookScreen, kit } from './cook.js';
 
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isPhone = /iPhone|iPad|Android/i.test(navigator.userAgent), isApple = /iPhone|iPad/i.test(navigator.userAgent);
@@ -24,7 +26,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const mins = w => `${estimateMinutes(w, db.settings.setup)} min`;
 const gear = w => equipmentOf(w).map(e => EQUIP_LABEL[e].toLowerCase()).join(', ') || 'no equipment';
 
-const Tabs = ({ at }) => html`<nav class="tabs"><div>${[['', 'Workouts', 'dumb'], ['history', 'History', 'chart'], ['settings', 'Settings', 'gear']].map(([p, t, i]) => html`<a href=${`#/${p}`} aria-current=${at === p ? 'page' : null}><${Icon} n=${i} />${t}</a>`)}</div></nav>`;
+const Tabs = ({ at }) => html`<nav class="tabs"><div>${[['', 'Workouts', 'dumb'], ['meals', 'Meals', 'fork'], ['history', 'History', 'chart'], ['settings', 'Settings', 'gear']].map(([p, t, i]) => html`<a href=${`#/${p}`} aria-current=${at === p ? 'page' : null}><${Icon} n=${i} />${t}</a>`)}</div></nav>`;
 const Up = ({ to, children }) => html`<div class="bar"><${IconBtn} n="back" label="Back" onClick=${() => go(to)} /><div>${children}</div></div>`;
 
 function Home() {
@@ -106,8 +108,8 @@ function History() {
   const ss = [...db.sessions].sort((a, b) => b.start - a.start);
   const [n, setN] = useState(30);
   return html`<main class="page"><h1>History</h1><${Seg} label="Show" value=${tab} onChange=${pick} options=${[['log', 'List'], ['cal', 'Calendar'], ['ex', 'Exercises']]} />
-    ${!ss.length ? html`<div class="note"><p>Finish a workout and it shows up here, with your records and progress.</p></div>`
-      : tab === 'cal' ? html`<${Calendar} sessions=${ss} />`
+    ${!ss.length && !(tab === 'cal' && db.eaten.length) ? html`<div class="note"><p>Finish a workout and it shows up here, with your records and progress.</p></div>`
+      : tab === 'cal' ? html`<${Calendar} sessions=${ss} eaten=${db.eaten} />`
       : tab === 'log' ? html`<ul class="list">${ss.slice(0, n).map(s => html`<li><a class="row" href=${`#/log/${s.id}`}><${Tile} of=${s} /><span class="t"><b>${s.name}</b><span class="s">${when(s.start)} · ${working(s.sets).length} ${working(s.sets).length === 1 ? 'set' : 'sets'} · ${Math.max(1, Math.round((s.end - s.start) / 60000))} min</span></span>${s.sets.some(x => x.pr) && html`<span class="rec"><${Icon} n="star" />${s.sets.filter(x => x.pr).length}</span>`}<${Icon} n="right" /></a></li>`)}</ul>${ss.length > n && html`<button class="btn" onClick=${() => setN(n + 30)}>Show more</button>`}`
       : html`<ul class="list">${exerciseList(db.sessions).map(e => { const b = bests(db.sessions, e.name); return html`<li><a class="row" href=${`#/ex/${encodeURIComponent(e.name)}`}><span class="t"><b>${e.name}</b><span class="s">${when(e.last)} · ${e.sessions} ${e.sessions === 1 ? 'session' : 'sessions'}</span></span><span class="val num">${b.weight ? `${fmtW(b.weight)} lb` : b.secs ? fmtSecs(b.secs) : `${b.reps} reps`}</span><${Icon} n="right" /></a></li>`; })}</ul>`}
     </main><${Tabs} at="history" />`;
@@ -153,7 +155,7 @@ function Settings() {
   const s = db.settings, [got, setGot] = useState(null), [p, setP] = useState(null);
   useEffect(() => { voiceReady().then(setGot); }, [p]);
   const pull = async () => { setP(0); try { await fetchVoice(setP); toast('Ready to use offline'); } catch { toast('Download stopped. Try again when you have a connection.'); } setP(null); };
-  const load = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const r = await restore(await f.text()); toast(`Added ${r.workouts} ${r.workouts === 1 ? 'workout' : 'workouts'} and ${r.sessions} ${r.sessions === 1 ? 'session' : 'sessions'}`); } catch (x) { toast(x.message); } };
+  const load = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const r = await restore(await f.text()); toast(`Added ${r.workouts} ${r.workouts === 1 ? 'workout' : 'workouts'} ${r.eaten ?  `${r.sessions} ${r.sessions === 1 ? 'session' : 'sessions'} and ${r.eaten} ${r.eaten === 1 ? 'food entry' : 'food entries'}` : `and ${r.sessions} ${r.sessions === 1 ? 'session' : 'sessions'}`}`); } catch (x) { toast(x.message); } };
   return html`<main class="page"><h1>Settings</h1>
     <section class="sec"><h2>Coach's voice</h2><${Seg} label="Coach" value=${s.coach} onChange=${v => { setting('coach', v); hearCoach(v); }} options=${COACHES} /></section>
     <section class="sec"><h2>Logging your sets</h2><${Logging} />
@@ -163,7 +165,7 @@ function Settings() {
       <p style="font-weight:600;margin-top:6px">Count my reps out loud</p><${Seg} label="Count reps" value=${s.pace} onChange=${v => setting('pace', v)} options=${[[0, 'Off'], [2, 'Fast'], [3, 'Medium'], [4, 'Slow']]} /><p class="soft">${s.pace ? `One rep every ${s.pace} seconds. The set ends by itself.` : 'You end each set yourself.'}</p>
       <div class="two"><${Stepper} label="Get-ready seconds" value=${s.setup} step=${5} min=${5} max=${120} onChange=${v => setting('setup', v)} /><${Stepper} label="Weight step, lb" decimal value=${s.inc} step=${s.inc < 5 ? 0.5 : 2.5} min=${1} max=${25} onChange=${v => setting('inc', v)} /></div></section>
     <section class="sec"><h2>Your equipment</h2><${Equipment} /></section>
-    <section class="sec"><h2>Your data</h2><p class="soft">Everything stays on this phone. Save a backup now and then, in case you lose it or get a new one.${s.lastBackup ? ` Last backup: ${soon(s.lastBackup)}.` : ''}</p><div class="two"><button class="btn" onClick=${saveBackup}>Save backup</button><label class="btn" style="cursor:pointer">Restore<input type="file" accept=".json,application/json" hidden onChange=${load} /></label></div></section>
+    <section class="sec"><h2>Your data</h2><p class="soft">Your workouts and meals stay on this phone. Save a backup now and then, in case you lose it or get a new one.${s.lastBackup ? ` Last backup: ${soon(s.lastBackup)}.` : ''}</p><div class="two"><button class="btn" onClick=${saveBackup}>Save backup</button><label class="btn" style="cursor:pointer">Restore<input type="file" accept=".json,application/json" hidden onChange=${load} /></label></div></section>
     <section class="sec"><h2>Something off?</h2><a class="btn" style="color:inherit;text-decoration:none" href="check.html">Run the voice check</a></section>
     </main><${Tabs} at="settings" />`;
 }
@@ -184,17 +186,18 @@ function Welcome() {
 const Missing = ({ to = '/' }) => html`<main class="page sub"><${Up} to=${to} /><h1>Not here any more</h1><button class="btn" onClick=${() => go(to)}>Go back</button></main>`;
 
 function App() {
-  const [, force] = useState(0), [path, setPath] = useState(location.hash.slice(1) || '/'), [stage, setStage] = useState(null), [fresh, setFresh] = useState(null);
+  const [, force] = useState(0), [path, setPath] = useState(location.hash.slice(1) || '/'), [stage, setStage] = useState(null), [cooking, setCooking] = useState(null), [fresh, setFresh] = useState(null);
   useEffect(() => {
-    const a = subscribe(() => force(n => n + 1)), hash = () => { setPath(location.hash.slice(1) || '/'); scrollTo(0, 0); }, f = () => setStage(run.stage);
-    addEventListener('hashchange', hash); run.subs.add(f); window.__update = w => setFresh(() => w);
-    return () => { a(); removeEventListener('hashchange', hash); run.subs.delete(f); };
+    const a = subscribe(() => force(n => n + 1)), hash = () => { setPath(location.hash.slice(1) || '/'); scrollTo(0, 0); }, f = () => setStage(run.stage), k = () => setCooking(kit.stage);
+    addEventListener('hashchange', hash); run.subs.add(f); kit.subs.add(k); window.__update = w => setFresh(() => w);
+    return () => { a(); removeEventListener('hashchange', hash); run.subs.delete(f); kit.subs.delete(k); };
   }, []);
   if (stage) return html`<${Live} /><${Toaster} />`;
+  if (cooking && db.cook) return html`<${CookScreen} /><${Toaster} />`;
   const [, a, b] = path.match(/^\/([a-z]*)\/?(.*)$/) || [, '', ''];
   let arg = b; try { arg = decodeURIComponent(b); } catch {}
-  const V = { '': Home, history: History, settings: Settings, new: EditView };
-  const page = a === 'get' ? html`<${GetView} code=${b} />` : !db.settings.onboarded ? html`<${Welcome} />` : a === 'w' ? html`<${WorkoutView} key=${arg} id=${arg} />` : a === 'edit' ? html`<${EditView} key=${arg} id=${arg} />` : a === 'log' ? html`<${LogView} id=${arg} />` : a === 'ex' ? html`<${ExerciseView} name=${arg} />` : V[a] ? h(V[a], { key: a }) : html`<${Missing} />`;
+  const V = { '': Home, history: History, settings: Settings, new: EditView, cook: CookPlan, saved: Saved, goals: Goals, trends: Trends };
+  const page = a === 'getmeal' ? html`<${GetMeal} code=${b} phone=${isPhone && !standalone()} />` : a === 'get' ? html`<${GetView} code=${b} />` : !db.settings.onboarded ? html`<${Welcome} />` : a === 'w' ? html`<${WorkoutView} key=${arg} id=${arg} />` : a === 'edit' ? html`<${EditView} key=${arg} id=${arg} />` : a === 'log' ? html`<${LogView} id=${arg} />` : a === 'meals' ? html`<${Meals} key=${arg} day=${arg} /><${Tabs} at="meals" />` : a === 'add' ? html`<${AddFood} key=${arg} day=${arg} />` : a === 'meal' ? html`<${MealView} key=${arg} id=${arg} />` : a === 'ex' ? html`<${ExerciseView} name=${arg} />` : V[a] ? h(V[a], { key: a }) : html`<${Missing} />`;
   return html`${page}${fresh && !a && html`<div class="toast" style="bottom:auto;top:calc(12px + var(--top));padding:6px 6px 6px 18px;display:flex;align-items:center;justify-content:space-between">A new version is ready<button style="min-height:44px;padding:0 16px;color:inherit;font-weight:700;text-decoration:underline" onClick=${() => fresh.postMessage('now')}>Update</button></div>`}<${Toaster} />`;
 }
 
@@ -209,6 +212,6 @@ if ('serviceWorker' in navigator) addEventListener('load', async () => {
     offer(r.waiting);
     r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => w.state === 'installed' && offer(w)); });
     let once; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !once) { once = true; location.reload(); } });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && !run.stage) r.update().catch(() => {}); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && !run.stage && !kit.stage) r.update().catch(() => {}); });
   } catch { /* works without it, just not offline */ }
 });

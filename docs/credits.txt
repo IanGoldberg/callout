@@ -3,3 +3,6 @@ RepCheck uses:
 - Kokoro-82M, which recorded the coach's voices (Apache 2.0)
 - Preact (MIT) and htm (Apache 2.0)
 - Barlow and Barlow Condensed fonts (SIL Open Font License)
+- USDA FoodData Central food lists, SR Legacy and FNDDS (public domain)
+- Open Food Facts package data, looked up when you scan a barcode (Open Database License, https://world.openfoodfacts.org)
+- zxing-wasm and ZXing-C++, which read barcodes (MIT and Apache 2.0)
