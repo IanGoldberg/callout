@@ -33,13 +33,16 @@ export function Stepper({ label, value, onChange, step = 1, min = 0, max = 999, 
 }
 
 export const Seg = ({ value, onChange, options, label }) => html`<div class="seg" role="group" aria-label=${label}>${options.map(([v, t]) => html`<button type="button" aria-pressed=${v === value} onClick=${() => onChange(v)}>${t}</button>`)}</div>`;
-/** One optional line. Saved when you leave the box. */
+/** One optional line with its own Save button. Leaving the screen keeps what was typed, so a note is never lost. */
 export function NoteField({ label, value, onSave, placeholder }) {
-  const [t, set] = useState(value), last = useRef(value);
-  const keep = v => { if (v.trim() !== last.current) { last.current = v.trim(); onSave(v); } }, now = useRef(t); now.current = t;
-  useEffect(() => () => keep(now.current), []);
-  return html`<label class="field">${label}<input class="text" maxlength="160" placeholder=${placeholder} value=${t} onInput=${e => set(e.target.value)} onBlur=${() => keep(t)} onKeyDown=${e => e.key === 'Enter' && e.target.blur()} /></label>`;
+  const [t, set] = useState(value), [saved, setSaved] = useState(value), now = useRef(); now.current = { t, saved };
+  const keep = () => { onSave(t); setSaved(t); toast(t.trim() ? 'Note saved' : 'Note removed'); };
+  useEffect(() => () => { const n = now.current; if (n.t.trim() !== n.saved.trim()) onSave(n.t); }, []);
+  return html`<div class="sec"><label class="field">${label}<input class="text" maxlength="160" placeholder=${placeholder} value=${t} onInput=${e => set(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') { e.target.blur(); keep(); } }} /></label>
+    ${t.trim() !== saved.trim() && html`<button class="btn go" onClick=${keep}>Save note</button>`}</div>`;
 }
+/** The button that keeps a panel's changes. Stays in view however long the panel is. */
+export const SaveBar = ({ children, onClick }) => html`<div class="savebar"><button class="btn go" onClick=${onClick}>${children}</button></div>`;
 export const Toggle = ({ on, onChange, title, sub }) => html`<button type="button" class="row" role="switch" aria-checked=${!!on} onClick=${() => onChange(!on)}><span class="t"><b>${title}</b>${sub && html`<span class="s">${sub}</span>`}</span><span class="sw"></span></button>`;
 
 export function Sheet({ title, onClose, children, tall }) {

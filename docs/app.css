@@ -204,3 +204,5 @@ textarea{min-height:210px;line-height:1.45;resize:vertical}input.text:focus,text
 @media (max-width:360px){.warm{padding:6px 8px 10px}.warm .step>div{grid-template-columns:44px minmax(0,1fr) 44px}.warm .step input{font-size:24px}}
 .row .s.fixed{color:var(--go-text);font-weight:600}.keep{min-height:44px;padding:0 12px;border-radius:12px;background:var(--sunk);font-weight:600;font-size:15px;flex:none}
 .lookrow{background:var(--card);border-radius:20px}.tile.none{background:var(--sunk);color:var(--ink)}
+.savebar{position:sticky;bottom:0;z-index:2;margin:0 -18px;padding:12px 18px calc(16px + var(--bot));background:var(--bg);border-top:1px solid var(--line)}
+.sheet:has(.savebar){padding-bottom:0;scroll-padding-bottom:110px}

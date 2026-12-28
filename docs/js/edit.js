@@ -1,5 +1,5 @@
 // Making and changing workouts.
-import { html, useState, useEffect, useRef, Icon, IconBtn, Stepper, Seg, Sheet, Toggle, NoteField, toast, go } from './ui.js';
+import { html, useState, useEffect, useRef, Icon, IconBtn, Stepper, Seg, Sheet, Toggle, NoteField, SaveBar, toast, go } from './ui.js';
 import { newItem, newBlock, describe, switchRest, warmRest, describeWarm, blockLabel, uid, parseWorkoutText, fmtSecs, loadOf, expand, withRest, withAllRest } from './model.js';
 import { searchExercises, findExercise, EQUIP_LABEL, MUSCLES } from './library.js';
 import { db, putWorkout, noteFor, setNote } from './store.js';
@@ -48,8 +48,8 @@ function WarmUps({ block, item, put }) {
     ${warm.length < 5 && html`<button class="btn" onClick=${add}><${Icon} n="plus" />Add warm-up set</button>`}</section>`;
 }
 
-function ItemSheet({ block, at, item, onChange, onBlock, onRemove, onClose }) {
-  const [swap, setSwap] = useState(false);
+function ItemSheet({ block, at, item, onChange, onBlock, onRemove, onDone, onClose }) {
+  const [swap, setSwap] = useState(false), [note, setNoteText] = useState(null);
   const list = Array.isArray(item.target), load = loadOf(item), time = item.kind === 'time';
   if (swap) return html`<${Picker} title="Change exercise" onClose=${() => setSwap(false)} onPick=${n => { onChange({ ...n, ...(item.rest !== undefined ? { rest: item.rest } : {}), target: n.kind === item.kind ? item.target : n.target, ...(item.hi && n.kind === item.kind ? { hi: item.hi } : {}) }); setSwap(false); }} />`;
   const put = p => { const n = { ...item, ...p }; for (const k in n) if (n[k] === undefined) delete n[k]; onChange(n); };
@@ -64,36 +64,40 @@ function ItemSheet({ block, at, item, onChange, onBlock, onRemove, onClose }) {
     <${Stepper} label=${`${restLabel(block, at)}, seconds`} name="rest seconds" value=${at < block.items.length - 1 ? switchRest(block, item) : block.rest} step=${5} min=${0} max=${900} onChange=${rest => at < block.items.length - 1 ? put({ rest }) : onBlock({ rest })} />
     <div class="list"><${Toggle} title="Each side" sub="Done once per arm or leg" on=${item.perSide} onChange=${v => put({ perSide: v || undefined })} /></div>
     <${WarmUps} block=${block} item=${item} put=${put} />
-    <${ExerciseNote} name=${item.name} />
+    <label class="field">Your note (optional)<input class="text" maxlength="160" placeholder="Like “bench on notch 3”" value=${note ?? noteFor(item.name)} onInput=${e => setNoteText(e.target.value)} /></label>
     <button class="btn" onClick=${() => setSwap(true)}>Change exercise</button>
-    <button class="btn plain bad" onClick=${() => { onRemove(); onClose(); }}>Remove</button></${Sheet}>`;
+    <button class="btn plain bad" onClick=${onRemove}>Remove exercise</button>
+    <${SaveBar} onClick=${() => { if (note !== null) setNote(item.name, note); onDone(); }}>Done</${SaveBar}></${Sheet}>`;
 }
 
 export function Editor({ initial, isNew, onDone, onCancel, todayOk }) {
   const [w, setW] = useState(() => structuredClone(initial)), [pick, setPick] = useState(null), [open, setOpen] = useState(null), [leave, setLeave] = useState(false), [rest, setRest] = useState(null), [style, setStyle] = useState(false);
   const first = useRef(JSON.stringify(initial)), dirty = JSON.stringify(w) !== first.current;
   const blocks = fn => setW(x => ({ ...x, blocks: fn(structuredClone(x.blocks)).filter(b => b.items.length) }));
-  const add = it => { if (pick === 'new') blocks(b => [...b, newBlock(it, it.kind === 'time' ? { rest: 45 } : {})]); else blocks(b => { b[pick].items.push(it); return b; }); setPick(null); };
+  // In a panel, Done keeps the changes and the X puts things back as they were
+  const before = useRef(null), openItem = at => { before.current = w; setOpen(at); }, openStyle = () => { before.current = w; setStyle(true); };
+  const undo = () => { setW(before.current); setOpen(null); setStyle(false); };
+  const add = it => { if (pick === 'new') blocks(b => [...b, newBlock(it, it.kind === 'time' ? { rest: 45 } : {})]); else blocks(b => { b[pick].items.push(it); return b; }); setPick(null); toast(`${it.name} added`); };
   const done = today => { if (!w.blocks.length) return toast('Add an exercise first'); onDone({ ...w, name: w.name.trim() || 'My workout' }, today); };
   const look = isNew && w.color === undefined ? { ...lookOf(w), color: null } : lookOf(w);
   const o = open && w.blocks[open[0]]?.items[open[1]];
   return html`<main class="page sub act"><div class="bar"><${IconBtn} n="x" label="Cancel" onClick=${() => dirty ? setLeave(true) : onCancel()} /><h1 style="font:600 18px/1 Barlow,sans-serif">${isNew ? 'New workout' : 'Edit workout'}</h1><span style="width:48px"></span></div>
     <label class="field">Name<input class="text" value=${w.name} maxlength="60" placeholder="My workout" onInput=${e => setW({ ...w, name: e.target.value })} /></label>
-    <button class="row lookrow" onClick=${() => setStyle(true)}><span class=${`tile ${look.color === null ? 'none' : `c${look.color}`}`}><${Glyph} n=${look.icon} /></span><span class="t"><b>Color and icon</b></span><${Icon} n="right" /></button>
+    <button class="row lookrow" onClick=${openStyle}><span class=${`tile ${look.color === null ? 'none' : `c${look.color}`}`}><${Glyph} n=${look.icon} /></span><span class="t"><b>Color and icon</b></span><${Icon} n="right" /></button>
     ${w.blocks.map((b, i) => html`<section class="block">${b.items.length > 1 && html`<div class="tag"><span>${blockLabel(b)}</span><span>${b.rounds} rounds</span></div>`}
-      ${b.items.map((it, j) => html`<button class="row" onClick=${() => setOpen([i, j])}><span class="t"><b>${it.name}</b><span class="s num">${describe(it, b.items.length > 1 ? 0 : b.rounds)}</span>${it.warm && html`<span class="s num">Warm-up: ${describeWarm(it)}</span>`}</span><${Icon} n="right" /></button>
+      ${b.items.map((it, j) => html`<button class="row" onClick=${() => openItem([i, j])}><span class="t"><b>${it.name}</b><span class="s num">${describe(it, b.items.length > 1 ? 0 : b.rounds)}</span>${it.warm && html`<span class="s num">Warm-up: ${describeWarm(it)}</span>`}</span><${Icon} n="right" /></button>
         <${RestRow} label=${restLabel(b, j)} name=${it.name} secs=${j < b.items.length - 1 ? switchRest(b, it) : b.rest} onClick=${() => setRest([i, j])} />`)}
       <div class="foot"><button aria-label=${`Move ${b.items[0].name} up`} disabled=${!i} onClick=${() => blocks(x => { [x[i - 1], x[i]] = [x[i], x[i - 1]]; return x; })}><${Icon} n="up" /></button><button aria-label=${`Move ${b.items[0].name} down`} disabled=${i === w.blocks.length - 1} onClick=${() => blocks(x => { [x[i + 1], x[i]] = [x[i], x[i + 1]]; return x; })}><${Icon} n="down" /></button>
         ${b.items.length > 1 ? html`<button onClick=${() => blocks(x => { x.splice(i, 1, ...b.items.map(({ rest, ...it }) => ({ rounds: b.rounds, rest: rest ?? b.rest, items: [it] }))); return x; })}>Split apart</button>` : null}<button onClick=${() => setPick(i)}>${b.items.length > 1 ? 'Add' : 'Make superset'}</button></div></section>`)}
     <button class="btn" onClick=${() => setPick('new')}><${Icon} n="plus" />Add exercise</button>
     <div class="dock">${todayOk ? html`<div class="two"><button class="btn" onClick=${() => done(true)}>Just for today</button><button class="btn go" onClick=${() => done(false)}>Save</button></div>` : html`<button class="btn go xl" onClick=${() => done(false)}>Save workout</button>`}</div></main>
     ${pick !== null && html`<${Picker} title=${pick === 'new' ? 'Add exercise' : 'Pair with'} onClose=${() => setPick(null)} onPick=${add} />`}
-    ${o && html`<${ItemSheet} block=${w.blocks[open[0]]} at=${open[1]} item=${o} onClose=${() => setOpen(null)} onChange=${n => blocks(b => { b[open[0]].items[open[1]] = n; return b; })} onBlock=${p => blocks(b => { Object.assign(b[open[0]], p); return b; })} onRemove=${() => blocks(b => { b[open[0]].items.splice(open[1], 1); return b; })} />`}
+    ${o && html`<${ItemSheet} block=${w.blocks[open[0]]} at=${open[1]} item=${o} onDone=${() => setOpen(null)} onClose=${undo} onChange=${n => blocks(b => { b[open[0]].items[open[1]] = n; return b; })} onBlock=${p => blocks(b => { Object.assign(b[open[0]], p); return b; })} onRemove=${() => { blocks(b => { b[open[0]].items.splice(open[1], 1); return b; }); setOpen(null); }} />`}
     ${rest && html`<${RestSheet} title=${w.blocks[rest[0]].items[rest[1]].name} value=${expand(w).find(s => !s.warm && s.key === rest.join('.')).rest} option=${ALL_REST} onClose=${() => setRest(null)} onSave=${(v, all) => setW(x => all ? withAllRest(x, v) : withRest(x, rest.join('.'), v))} />`}
-    ${style && html`<${Sheet} title="Color and icon" onClose=${() => setStyle(false)}>
+    ${style && html`<${Sheet} title="Color and icon" onClose=${undo}>
     <div class="field"><span>Color</span><div class="colors" role="group" aria-label="Color">${COLOR_NAMES.map((n, i) => html`<button type="button" class=${`c${i}`} aria-label=${n} aria-pressed=${look.color === i} onClick=${() => setW({ ...w, color: i })}>${look.color === i && html`<${Glyph} n=${look.icon} />`}</button>`)}</div></div>
     <div class="field"><span>Icon</span><div class="icons" role="group" aria-label="Icon">${Object.entries(ICONS).map(([k, [n]]) => html`<button type="button" aria-label=${n} aria-pressed=${look.icon === k} class=${look.color === null ? '' : `c${look.color}`} onClick=${() => setW({ ...w, icon: k })}><${Glyph} n=${k} /></button>`)}</div></div>
-    <button class="btn go" onClick=${() => setStyle(false)}>Done</button></${Sheet}>`}
+    <${SaveBar} onClick=${() => setStyle(false)}>Done</${SaveBar}></${Sheet}>`}
     ${leave && html`<${Sheet} title="Discard changes?" onClose=${() => setLeave(false)}><button class="btn bad" onClick=${onCancel}>Discard</button><button class="btn" onClick=${() => setLeave(false)}>Keep editing</button></${Sheet}>`}`;
 }
 
