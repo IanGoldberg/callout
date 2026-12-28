@@ -95,7 +95,7 @@ run('panels: Done keeps changes, the X drops them', async (p, page) => {
 run('calendar shows every past workout', async (p, page) => {
   const old = { ...history(1)[0], id: 'old', start: new Date(2023, 4, 9, 18).getTime(), end: new Date(2023, 4, 9, 19).getTime() }; await seed(p, { ...tap, sessions: [old, ...history()] });
   await page.goto(p.site.url + '#/history'); await btn(page, 'Calendar').click(); while (await btn(page, 'Show earlier months').count()) await btn(page, 'Show earlier months').click();
-  await page.getByRole('button', { name: 'May 9: Garage day' }).click(); await page.getByRole('heading', { name: 'Garage day' }).waitFor(); assert.match(page.url(), /log\/old/);
+  await page.getByRole('button', { name: 'May 9: Garage day' }).click(); await page.locator('.sheet').getByRole('link', { name: /Garage day/ }).click(); await page.getByRole('heading', { name: 'Garage day' }).waitFor(); assert.match(page.url(), /log\/old/);
 });
 
 for (const [scheme, width, height] of [['light', 393, 852], ['dark', 320, 568]]) run(`every screen is accessible and fits, ${scheme} ${width}px`, async (p, page) => {

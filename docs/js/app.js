@@ -12,7 +12,7 @@ import { ExerciseNote, Editor, Paste, RestSheet, RestRow, restLabel, ALL_REST } 
 import { Chart } from './chart.js';
 import { Calendar } from './calendar.js';
 import { Tile, Glyph, lookOf } from './look.js';
-import { Meals, AddFood, Saved, MealView, GetMeal, Goals, Trends } from './meals.js';
+import { Meals, Entry, AddFood, Saved, MealView, GetMeal, Goals, Trends } from './meals.js';
 import { CookPlan, CookScreen, kit } from './cook.js';
 
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -109,7 +109,7 @@ function History() {
   const [n, setN] = useState(30);
   return html`<main class="page"><h1>History</h1><${Seg} label="Show" value=${tab} onChange=${pick} options=${[['log', 'List'], ['cal', 'Calendar'], ['ex', 'Exercises']]} />
     ${!ss.length && !(tab === 'cal' && db.eaten.length) ? html`<div class="note"><p>Finish a workout and it shows up here, with your records and progress.</p></div>`
-      : tab === 'cal' ? html`<${Calendar} sessions=${ss} eaten=${db.eaten} />`
+      : tab === 'cal' ? html`<${Calendar} sessions=${ss} eaten=${db.eaten} entry=${Entry} />`
       : tab === 'log' ? html`<ul class="list">${ss.slice(0, n).map(s => html`<li><a class="row" href=${`#/log/${s.id}`}><${Tile} of=${s} /><span class="t"><b>${s.name}</b><span class="s">${when(s.start)} · ${working(s.sets).length} ${working(s.sets).length === 1 ? 'set' : 'sets'} · ${Math.max(1, Math.round((s.end - s.start) / 60000))} min</span></span>${s.sets.some(x => x.pr) && html`<span class="rec"><${Icon} n="star" />${s.sets.filter(x => x.pr).length}</span>`}<${Icon} n="right" /></a></li>`)}</ul>${ss.length > n && html`<button class="btn" onClick=${() => setN(n + 30)}>Show more</button>`}`
       : html`<ul class="list">${exerciseList(db.sessions).map(e => { const b = bests(db.sessions, e.name); return html`<li><a class="row" href=${`#/ex/${encodeURIComponent(e.name)}`}><span class="t"><b>${e.name}</b><span class="s">${when(e.last)} · ${e.sessions} ${e.sessions === 1 ? 'session' : 'sessions'}</span></span><span class="val num">${b.weight ? `${fmtW(b.weight)} lb` : b.secs ? fmtSecs(b.secs) : `${b.reps} reps`}</span><${Icon} n="right" /></a></li>`; })}</ul>`}
     </main><${Tabs} at="history" />`;

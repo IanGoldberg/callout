@@ -39,7 +39,7 @@ export function Meals({ day }) {
     ${save && html`<${Choose} title="Save as a meal" verb="Save meal" named items=${items} onClose=${() => setSave(false)} onDone=${(xs, name) => { putMeal({ id: uid(), name, servings: 1, items: xs.flatMap(x => x.items || [plain(x)]) }); setSave(false); toast('Saved to your meals'); }} />`}`;
 }
 
-function Entry({ x, onClose }) {
+export function Entry({ x, onClose }) {
   const [n, setN] = useState(x.amount), done = p => { putEaten({ ...x, ...p }); onClose(); }, del = () => { removeEaten(x.id); onClose(); toast('Deleted'); };
   if (x.food) return html`<${AmountSheet} food=${x.food} item=${x} verb="Save" onClose=${onClose} onDelete=${del} onSave=${it => done(it)} />`;
   const m = scale(x, n / x.amount);
