@@ -3,6 +3,7 @@ import { html, useState, useEffect, useRef } from './preact.js';
 export { html, useState, useEffect, useRef };
 
 const P = {
+  both: 'M12 4.500a7.500 7.500 0 100 15 7.500 7.500 0 000-15zM8.500 12.200l2.500 2.500 4.500-5', half: 'M12 4.500a7.500 7.500 0 100 15 7.500 7.500 0 000-15zM12 5v14M10 6v12M8 7.500v9M6.200 9.500v5',
   search: 'M10.500 4.500a6 6 0 100 12 6 6 0 000-12zM15 15l5 5',
   moon: 'M19 14.500A7.500 7.500 0 019.500 5a7.500 7.500 0 109.500 9.500z', cal: 'M5 6h14v14H5zM5 10.500h14M9 3.500V8M15 3.500V8',
   fork: 'M7 3v6a2.500 2.500 0 005 0V3M9.500 3v18M17 21v-7h-2.500V8c0-3 1-5 2.500-5z', scan: 'M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9v6M11 9v6M13.500 9v6M16 9v6',
@@ -61,12 +62,19 @@ export function Sheet({ title, onClose, children, tall }) {
 }
 
 let show = () => {};
-export const toast = t => show(t);
+/** undo: puts back what was just removed. Shows an Undo button next to the message. */
+export const toast = (text, undo) => show({ text, undo });
 export function Toaster() {
   const [t, set] = useState(null);
-  useEffect(() => { let id; show = m => { clearTimeout(id); set(m); id = setTimeout(() => set(null), 3200); }; }, []);
-  return t && html`<div class="toast" role="status">${t}</div>`;
+  useEffect(() => { let id; show = m => { clearTimeout(id); set(m); id = setTimeout(() => set(null), m.undo ? 7000 : 3200); }; }, []);
+  return t && html`<div class=${`toast ${t.undo ? 'withundo' : ''}`} role="status"><span>${t.text}</span>${t.undo && html`<button onClick=${() => { t.undo(); set(null); }}>Undo</button>`}</div>`;
 }
+
+/** Which daily goals a day reached. score: { p, kcal, open } or null without goals. A day that isn't over yet has no misses. */
+export const Marks = ({ score }) => score && html`<span class="marks">${[['p', 'Protein'], ['kcal', 'Calories']].map(([k, t]) => score[k] || !score.open ? html`<span class=${score[k] ? 'hit' : ''}><${Icon} n=${score[k] ? 'check' : 'x'} />${t}<span class="hide">${score[k] ? ' goal reached' : ' goal missed'}</span></span>` : null)}</span>`;
+
+export const n0 = n => Math.round(n).toLocaleString('en-US');
+export const Macros = ({ m }) => html`<div class="macros num"><div><b>${n0(m.p)} g</b><span>protein</span></div><div><b>${n0(m.kcal)}</b><span>calories</span></div><div><b>${n0(m.c)} g</b><span>carbs</span></div><div><b>${n0(m.f)} g</b><span>fat</span></div></div>`;
 
 export async function copy(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }

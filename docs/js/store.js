@@ -1,7 +1,7 @@
 // Saved data. Held in memory, written to IndexedDB on every change. Stays on this phone.
 import { cleanWorkout, uid } from './model.js';
 import { findExercise, norm } from './library.js';
-import { cleanFood, cleanItem, cleanMeal } from './nutrition.js';
+import { cleanFood, cleanItem, cleanMeal, refresh, logGoals, dayKey } from './nutrition.js';
 import { cleanPlan } from './schedule.js';
 
 export const DEFAULTS = {
@@ -9,7 +9,7 @@ export const DEFAULTS = {
   equipment: ['db', 'bench'], onboarded: false, sayBack: false, profile: null, lastBackup: 0, backupAsk: 0,
 };
 // eaten = the food log, foods = your own and scanned foods, saved = meals and recipes, body = weigh-ins, goals = daily goals, cook = a meal being cooked
-const FOOD = { eaten: [], foods: [], saved: [], body: [], goals: null, cook: null };
+const FOOD = { eaten: [], foods: [], saved: [], body: [], goals: null, goalLog: [], cook: null };
 // plan = the workout schedule, see schedule.js
 export const db = { ...FOOD, plan: null, notes: {}, workouts: [], sessions: [], settings: { ...DEFAULTS }, active: null };
 const subs = new Set();
@@ -75,7 +75,7 @@ export function putSession(s) {
 export const removeSession = id => { db.sessions = db.sessions.filter(s => s.id !== id); return save('sessions'); };
 export const setActive = a => { db.active = a; return save('active'); };
 
-export const backup = () => JSON.stringify({ app: 'repcheck', version: 1, at: Date.now(), workouts: db.workouts, sessions: db.sessions, notes: db.notes, plan: db.plan, eaten: db.eaten, foods: db.foods, saved: db.saved, body: db.body, goals: db.goals }, null, 1);
+export const backup = () => JSON.stringify({ app: 'repcheck', version: 1, at: Date.now(), workouts: db.workouts, sessions: db.sessions, notes: db.notes, plan: db.plan, eaten: db.eaten, foods: db.foods, saved: db.saved, body: db.body, goals: db.goals, goalLog: db.goalLog }, null, 1);
 
 const numOr = (v, d, max) => Number.isFinite(+v) && +v >= 0 && +v <= max ? +v : d;
 function cleanSession(s) {
@@ -106,7 +106,11 @@ export async function restore(text) {
   const saved = await add('saved', x => { const m = cleanMeal(x); return m?.id ? m : null; });
   await add('foods', cleanFood);
   await add('body', x => x && /^\d{4}-\d\d-\d\d$/.test(x.id) && x.lb > 0 && x.lb < 1500 ? { id: x.id, lb: +x.lb } : null);
-  if (!db.goals && d.goals && d.goals.kcal > 0) { db.goals = { kcal: numOr(d.goals.kcal, 2000, 20000), p: numOr(d.goals.p, 0, 1000), c: numOr(d.goals.c, 0, 2000), f: numOr(d.goals.f, 0, 1000) }; await save('goals'); }
+  const goal = g => ({ kcal: numOr(g.kcal, 2000, 20000), p: numOr(g.p, 0, 1000), c: numOr(g.c, 0, 2000), f: numOr(g.f, 0, 1000) });
+  if (!db.goals && d.goals && d.goals.kcal > 0) {
+    db.goals = goal(d.goals); await save('goals');
+    db.goalLog = (Array.isArray(d.goalLog) ? d.goalLog : []).filter(g => /^\d{4}-\d\d-\d\d$/.test(g?.from) && g.kcal > 0).map(g => ({ from: g.from, ...goal(g) })).sort((a, b) => a.from < b.from ? -1 : 1); await save('goalLog');
+  }
   return { workouts: ws.length, sessions: ss.length, eaten, saved };
 }
 
@@ -115,12 +119,20 @@ const drop = (key, v, id = 'id') => { db[key] = db[key].filter(x => x[id] !== v)
 export const eat = (items, at) => { db.eaten = [...db.eaten, ...items.map(x => ({ ...x, id: uid(), at }))]; return save('eaten'); };
 export const putEaten = x => put('eaten', x);
 export const removeEaten = id => drop('eaten', id);
-export const putFood = f => put('foods', f, 'key');
+/** Save a food. Saved meals and the dish being cooked follow a correction; days already logged stay as they were. */
+export async function putFood(f) {
+  const uses = x => x.food?.key === f.key, fix = items => items.map(x => uses(x) ? refresh(x, f) : x);
+  if (db.foods.some(x => x.key === f.key)) {
+    if (db.saved.some(m => m.items.some(uses))) { db.saved = db.saved.map(m => m.items.some(uses) ? { ...m, items: fix(m.items) } : m); await save('saved'); }
+    if (db.cook?.items.some(uses)) await setCook({ ...db.cook, items: fix(db.cook.items) });
+  }
+  return put('foods', f, 'key');
+}
 export const removeFood = key => drop('foods', key, 'key');
 export const putMeal = m => put('saved', m);
 export const removeMeal = id => drop('saved', id);
 export const weighIn = (id, lb) => put('body', { id, lb });
 export const removeWeighIn = id => drop('body', id);
 export const setPlan = p => { db.plan = p; return save('plan'); };
-export const setGoals = g => { db.goals = g; return save('goals'); };
+export const setGoals = g => { db.goalLog = logGoals(db.goalLog, db.goals, g, dayKey(Date.now())); db.goals = g; save('goalLog'); return save('goals'); };
 export const setCook = c => { db.cook = c; return save('cook'); };

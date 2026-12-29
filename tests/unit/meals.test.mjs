@@ -60,3 +60,17 @@ test('damaged saved data is dropped, good data survives', () => {
 test('calendar shows days that only have food', () => { const now = new Date(2026, 5, 20).getTime(), m = months([], now, [{ at: new Date(2026, 3, 2, 9).getTime(), kcal: 1, p: 1, c: 0, f: 0 }]); const d = m.flatMap(x => x.days || []).filter(x => x.food); assert.equal(d.length, 1); assert.equal(d[0].n, 2); });
 test('a short name to say for a package', () => { for (const [n, s] of [['Fage Total 0% Greek Yogurt', 'greek yogurt'], ['Kirkland Signature Organic Peanut Butter', 'peanut butter'], ['Zzyx 3000', '']]) assert.equal(sayFor(n), s); });
 test('a saved food shows once in search', () => { const f = list.common.find(x => x.names[0] === 'banana'); assert.equal(searchFoods('banana', [{ ...f }]).filter(x => x.key === f.key).length, 1); });
+
+test('goals keep their history, and days are scored by the goals of the time', async () => {
+  const n = await import('../../docs/js/nutrition.js'), old = { kcal: 2000, p: 100, c: 0, f: 0 }, now = { kcal: 3000, p: 200, c: 0, f: 0 };
+  let log = n.logGoals([], null, old, '2026-05-01'); assert.deepEqual(n.goalsOn(log, old, '2026-01-01').p, 100);
+  log = n.logGoals([], old, now, '2026-05-01'); assert.equal(n.goalsOn(log, now, '2026-04-30').p, 100); assert.equal(n.goalsOn(log, now, '2026-05-01').p, 200);
+  log = n.logGoals(log, now, { ...now, p: 150 }, '2026-05-01'); assert.equal(log.length, 2); assert.equal(n.goalsOn(log, now, '2026-06-01').p, 150); assert.equal(n.goalsOn([], now, '2026-01-01').p, 200); assert.equal(n.goalsOn([], null, '2026-01-01'), null);
+  const s = (kcal, p) => { const x = n.score({ kcal, p }, old); return [x.p, x.kcal]; };
+  assert.deepEqual([s(1800, 100), s(2200, 99), s(1799, 180), s(2201, 0)], [[true, true], [false, true], [true, false], [false, false]]); assert.equal(n.score({ kcal: 1, p: 1 }, null), null);
+});
+test('a corrected food keeps the amount and changes the numbers', async () => {
+  const { refresh, makeItem, scaleItems } = await import('../../docs/js/nutrition.js'), f = { key: 'm1', name: 'Bar', kcal: 400, p: 40, c: 40, f: 10, portions: [['1 serving', 50]] };
+  const a = makeItem(f, 2, 'serving'), b = refresh(a, { ...f, name: 'Big bar', kcal: 500, portions: [['1 serving', 60]] }); assert.deepEqual([b.name, b.amount, b.unit, b.grams, b.kcal], ['Big bar', 2, 'serving', 120, 600]);
+  assert.equal(refresh(makeItem(f, 80, 'g'), { ...f, kcal: 100 }).kcal, 80); assert.equal(scaleItems([a], 0.5)[0].grams, 50);
+});

@@ -1,4 +1,4 @@
-// The arithmetic behind the Meals tab. Pure functions.
+// The arithmetic behind the Food tab. Pure functions.
 import { toGrams, macros, cupGrams, eachGrams, VOLUME, WEIGHT } from './foods.js';
 
 const pad = n => String(n).padStart(2, '0');
@@ -60,11 +60,29 @@ export function suggestGoals({ sex, age, inches, lb, activity, aim }) {
   return { kcal, p, f, c: Math.max(0, round((kcal - p * 4 - f * 9) / 4, 5)) };
 }
 
+/** Ingredients for a different number of servings. */
+export const scaleItems = (items, k) => items.map(x => ({ ...x, amount: x.amount * k, grams: x.grams * k, ...scale(x, k) }));
+/** The same amount of a food whose numbers were corrected. */
+export function refresh(item, food) {
+  const per = item.unit === 'serving' || item.unit === 'each' ? measures(food).find(m => m.unit === item.unit)?.per : null;
+  return { ...item, ...makeItem(food, item.amount, item.unit, per || item.grams / item.amount) };
+}
+
+/** Goals are kept with the day they started, so changing them never rewrites the past. log: [{ from: day, kcal, p, c, f }], oldest first */
+export function logGoals(log, before, goals, day) {
+  const start = log.length || !before ? log : [{ from: '0000-00-00', ...before }];
+  return [...start.filter(x => x.from !== day), { from: day, ...goals }].sort((a, b) => a.from < b.from ? -1 : 1);
+}
+/** The goals that counted on a day. Days before the first goals use those first ones. */
+export const goalsOn = (log, now, day) => log.findLast(x => x.from <= day) || log[0] || now || null;
+/** Protein counts when it's reached, calories within 10% either way. */
+export function score(sum, goals, open = false) { return goals ? { p: goals.p > 0 && sum.p >= goals.p - 0.5, kcal: Math.abs(sum.kcal - goals.kcal) <= goals.kcal * 0.1 + 0.5, open } : null; }
+
 export function byDay(meals) { const m = new Map(); for (const x of meals) { const k = dayKey(x.at); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return m; }
-/** Days in a row that reached the protein goal. Today only counts once it's reached, and never breaks the run. */
+/** Days in a row that reached the protein goal. goal: grams, or a function that gives them for a day. Today only counts once it's reached, and never breaks the run. */
 export function proteinStreak(meals, goal, now = Date.now()) {
   if (!goal) return { days: 0, best: 0, today: false };
-  const days = byDay(meals), hit = k => days.has(k) && total(days.get(k)).p >= goal - 0.5, t = dayKey(now), today = hit(t);
+  const days = byDay(meals), hit = k => { const g = typeof goal === 'function' ? goal(k) : goal; return days.has(k) && g > 0 && total(days.get(k)).p >= g - 0.5; }, t = dayKey(now), today = hit(t);
   let n = today ? 1 : 0; for (let k = shiftDay(t, -1); hit(k); k = shiftDay(k, -1)) n++;
   let best = 0, run = 0, prev = null;
   for (const k of [...days.keys()].filter(hit).sort()) { run = prev && shiftDay(prev, 1) === k ? run + 1 : 1; prev = k; best = Math.max(best, run); }
