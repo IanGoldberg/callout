@@ -78,6 +78,22 @@ export const goalsOn = (log, now, day) => log.findLast(x => x.from <= day) || lo
 /** Protein counts when it's reached, calories within 10% either way. */
 export function score(sum, goals, open = false) { return goals ? { p: goals.p > 0 && sum.p >= goals.p - 0.5, kcal: Math.abs(sum.kcal - goals.kcal) <= goals.kcal * 0.1 + 0.5, open } : null; }
 
+/** How close a day came, as a shade. Protein: far, low, near, hit. Calories the same while under, then over and high. Null without goals. */
+export function grade(sum, goals) {
+  const s = score(sum, goals); if (!s) return null;
+  const under = (x, goal) => x >= goal * 0.8 ? 'near' : x >= goal * 0.5 ? 'low' : 'far';
+  return { p: s.p ? 'hit' : goals.p > 0 ? under(sum.p, goals.p) : null, kcal: s.kcal ? 'hit' : sum.kcal < goals.kcal ? under(sum.kcal, goals.kcal) : sum.kcal <= goals.kcal * 1.2 ? 'over' : 'high' };
+}
+
+/** A few sensible amounts of a food to compare before adding it. unit: the one used last time, if any. */
+export function levels(food, unit) {
+  const first = (food.portions || []).slice(0, 2).map(x => x[0]).join(' '), has = u => makeItem(food, 1, u), counts = [1, 2, 3, 4], one = has('each'), light = food.kcal < 60;
+  const pick = food.noGrams ? ['serving', counts] : unit === 'oz' ? ['oz', [4, 6, 8, 10]] : unit === 'g' ? null : /tbsp|tablespoon/.test(first) && has('tbsp') ? ['tbsp', [0.5, 1, 2, 3]] : /tsp/.test(first) && food.kcal < 400 && !/clove/.test(JSON.stringify(food.portions)) && has('tsp') ? ['tsp', [0.5, 1, 2, 3]]
+    : /\d clove/.test((food.portions || []).map(x => x[0]).join()) ? ['clove', counts] : /^1 slice/.test(first) ? ['slice', counts] : one && one.grams >= 25 && one.grams <= 220 && !/raw/.test(food.name) && !/spear|stalk|oz$/.test(first) ? ['each', counts] : /^1 cup$/.test(food.portions?.[0]?.[0] || '') && food.kcal < 80 ? ['cup', [0.5, 1, 1.5, 2]] : null;
+  const [u, ns] = pick || ['g', food.kcal >= 500 ? [15, 30, 45, 60] : food.kcal >= 250 ? [50, 75, 100, 150] : light ? [50, 100, 150, 200] : [100, 150, 200, 250]];
+  return ns.map(n => food.noGrams ? makeItem(food, n, 'serving', 100) : makeItem(food, n, u)).filter(Boolean);
+}
+
 export function byDay(meals) { const m = new Map(); for (const x of meals) { const k = dayKey(x.at); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return m; }
 /** Days in a row that reached the protein goal. goal: grams, or a function that gives them for a day. Today only counts once it's reached, and never breaks the run. */
 export function proteinStreak(meals, goal, now = Date.now()) {

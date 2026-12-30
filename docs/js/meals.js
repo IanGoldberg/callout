@@ -1,14 +1,14 @@
 // The Food tab: a day's food, adding to it, goals and trends. Saved foods and meals are in saved.js.
 import { html, useState, Icon, IconBtn, Sheet, Stepper, Seg, SaveBar, toast, go, when } from './ui.js';
-import { db, eat, putEaten, removeEaten, putFood, putMeal, weighIn, removeWeighIn, setGoals, setting } from './store.js';
+import { db, eat, putEaten, removeEaten, putMeal, weighIn, removeWeighIn, setGoals, setting } from './store.js';
 import { list } from './foods.js';
 import { dayKey, dayStart, shiftDay, total, scale, scaleItems, amountText, perServing, suggestGoals, ACTIVITY, proteinStreak, recent, goalsOn } from './nutrition.js';
-import { AmountSheet, AddIngredient, CustomFood, FoodRow, Macros, MealAmount, n0, recentFoods, useFoodSearch, SaveFood, bank, inBank } from './food-ui.js';
+import { AmountSheet, AddIngredient, CustomFood, FoodRow, Macros, MealAmount, n0, recentFoods, useFoodSearch, inBank, keepSay } from './food-ui.js';
 import { FoodTabs, logMeal, stamp } from './saved.js';
 import { ScanSheet } from './scan.js';
 import { readSentence, SaySheet } from './say.js';
 import { audio } from './runner.js';
-import { scoreOn } from './food-history.js';
+import { scoreOn, FoodWeek, FoodHistory } from './food-history.js';
 import { Chart } from './chart.js';
 import { uid } from './model.js';
 
@@ -27,7 +27,7 @@ function Goal({ label, now, goal, hit, unit = '' }) {
 export function Meals({ day }) {
   const today = dayKey(Date.now()), k = /^\d{4}-\d\d-\d\d$/.test(day || '') ? day : today, items = onDay(k), t = total(items), g = goalsOn(db.goalLog, db.goals, k), hit = scoreOn(k, items), streak = proteinStreak(db.eaten, proteinOn);
   const [open, setOpen] = useState(null), [save, setSave] = useState(false), to = d => go(d === today ? '/meals' : `/meals/${d}`);
-  return html`<main class="page"><h1>Food</h1><${FoodTabs} at="today" />
+  return html`<main class="page"><h1>Food</h1><${FoodTabs} at="today" />${db.eaten.length ? html`<${FoodWeek} day=${k} onPick=${to} />` : null}
     <div class="daynav"><${IconBtn} n="back" label="Day before" onClick=${() => to(shiftDay(k, -1))} /><h2>${when(dayStart(k))}</h2><${IconBtn} n="right" label="Day after" disabled=${k >= today} onClick=${() => to(shiftDay(k, 1))} /></div>
     <section class="day-card"><div class="goals"><${Goal} label="Protein" now=${t.p} goal=${g?.p} hit=${hit?.p} unit=" g" /><${Goal} label="Calories" now=${t.kcal} goal=${g?.kcal} hit=${hit?.kcal} /></div>
       <div class="foot num"><span>Carbs ${n0(t.c)}${g?.c ? ` of ${n0(g.c)}` : ''} g</span><span>Fat ${n0(t.f)}${g?.f ? ` of ${n0(g.f)}` : ''} g</span>${streak.days > 0 && html`<span class="streak"><${Icon} n="flame" />${streak.days} ${streak.days === 1 ? 'day' : 'days'}</span>`}</div></section>
@@ -41,17 +41,18 @@ export function Meals({ day }) {
     ${save && html`<${Choose} title="Save as a meal" verb="Save meal" named items=${items} onClose=${() => setSave(false)} onDone=${(xs, name) => { putMeal({ id: uid(), name, servings: 1, items: xs.flatMap(x => x.items ? scaleItems(x.items, x.amount) : [plain(x)]) }); setSave(false); toast('Saved to your meals'); }} />`}`;
 }
 
+export const FoodPast = () => html`<main class="page"><h1>Food</h1><${FoodTabs} at="days" /><${FoodHistory} entry=${Entry} /></main>`;
+
 /** The day something was eaten. Picking another day moves it there, at the same time of day. */
 const DayField = ({ value, onChange }) => html`<label class="field">Day<input class="text" type="date" max=${dayKey(Date.now())} value=${value} onInput=${e => e.target.value && onChange(e.target.value)} /></label>`;
 
 /** One thing you logged: change the amount, the day, or what went into it. */
 export function Entry({ x, onClose }) {
-  const [n, setN] = useState(x.amount), [day, setDay] = useState(dayKey(x.at)), [items, setItems] = useState(x.items), [open, setOpen] = useState(null), [add, setAdd] = useState(false), [name, setName] = useState(false);
+  const [n, setN] = useState(x.amount), [day, setDay] = useState(dayKey(x.at)), [items, setItems] = useState(x.items), [open, setOpen] = useState(null), [add, setAdd] = useState(false);
   const from = dayKey(x.at), at = Math.min(Date.now(), dayStart(day) + (x.at - dayStart(from)));
   const done = p => { putEaten({ ...x, ...p, at: day === from ? x.at : at }); onClose(); if (day !== from) toast(`Moved to ${when(at).replace(/^(Today|Yesterday)$/, t => t.toLowerCase())}`); };
   const del = () => { removeEaten(x.id); onClose(); toast(`${x.name} deleted`, () => putEaten(x)); };
-  if (name) return html`<${SaveFood} food=${x.food} onClose=${() => setName(false)} onSave=${() => { setName(false); toast('Saved to your foods'); }} />`;
-  if (x.food) return html`<${AmountSheet} food=${x.food} item=${x} verb="Save" onClose=${onClose} onDelete=${del} onSave=${done} kept=${inBank(x.food)} onLater=${inBank(x.food) ? null : () => bank(x.food, () => setName(true))}><${DayField} value=${day} onChange=${setDay} /></${AmountSheet}>`;
+  if (x.food) return html`<${AmountSheet} food=${x.food} item=${x} verb="Save" onClose=${onClose} onDelete=${del} onSave=${done} kept=${inBank(x.food)} onLater=${inBank(x.food) ? null : say => keepSay(x.food, say)}><${DayField} value=${day} onChange=${setDay} /></${AmountSheet}>`;
   const edit = (i, it) => { setItems(l => l.map((y, j) => j === i ? it : y).filter(Boolean)); setOpen(null); }, changed = items !== x.items, i = open !== null && items[open], m = changed ? scale(total(items), n) : scale(x, n / x.amount);
   if (i?.food) return html`<${AmountSheet} food=${i.food} item=${i} verb="Done" onClose=${() => setOpen(null)} onSave=${it => edit(open, it)} onDelete=${() => edit(open, null)} />`;
   if (add) return html`<${AddIngredient} verb="Add to this meal" onClose=${() => setAdd(false)} onItems=${more => { setItems(l => [...l, ...more]); setAdd(false); }} />`;
@@ -85,8 +86,7 @@ export function AddFood({ day }) {
       : html`${foods.length ? html`<section class="sec"><div class="head"><h2>Saved foods</h2>${foods.length > 4 && html`<a class="more" href="#/saved">See all ${foods.length}</a>`}</div><ul class="list">${foods.slice(0, 4).map(f => html`<${FoodRow} f=${f} onPick=${food => setSub({ food })} />`)}</ul></section>` : null}${recentFoods().length ? html`<section class="sec"><h2>Recent</h2><ul class="list">${recentFoods().map(x => html`<li class="row"><button class="t" style="text-align:left" onClick=${() => setSub({ food: x.food })}><b>${x.name}</b><span class="s num">${amountText(x)} · ${n0(x.kcal)} cal</span></button><button class="keep" aria-label=${`Add ${amountText(x)} ${x.name}`} onClick=${() => add([plain(x)])}>Add</button></li>`)}</ul></section>` : null}`}</main>
     ${sub?.say && html`<${SaySheet} verb=${verb} onClose=${() => setSub(null)} onAdd=${items => add(items, items.length > 1 ? `${items.length} foods added` : null)} />`}
     ${sub?.meal && html`<${MealAmount} meal=${sub.meal} verb=${verb} onClose=${() => setSub(null)} onAdd=${async n => { await logMeal(sub.meal, k, n); toast(`${sub.meal.name} added`); go(home); }} />`}
-    ${sub?.food && html`<${AmountSheet} food=${sub.food} onClose=${() => setSub(null)} verb=${verb} onSave=${async it => { if (sub.food.barcode && !inBank(sub.food)) await putFood(sub.food); add([it]); }} onLater=${sub.made || !inBank(sub.food) ? () => { setSub(null); if (sub.made) toast('Saved to your foods'); else bank(sub.food, save => setSub({ save })); } : null} kept=${!sub.made && inBank(sub.food)} />`}
-    ${sub?.save && html`<${SaveFood} food=${sub.save} onClose=${() => setSub(null)} onSave=${() => { setSub(null); toast('Saved to your foods'); }} />`}
+    ${sub?.food && html`<${AmountSheet} food=${sub.food} onClose=${() => setSub(null)} verb=${verb} onSave=${async (it, say) => { if (sub.food.barcode && !inBank(sub.food)) await keepSay(sub.food, say, true); add([it]); }} onLater=${sub.made || !inBank(sub.food) ? say => { setSub(null); keepSay(sub.food, say); } : null} kept=${!sub.made && inBank(sub.food)} />`}
     ${sub?.scan && html`<${ScanSheet} onClose=${() => setSub(null)} onFood=${f => setSub({ food: f })} onMissing=${barcode => setSub({ form: true, barcode })} />`}
     ${sub?.form && html`<${CustomFood} barcode=${sub.barcode} name=${q} onClose=${() => setSub(null)} onSave=${food => setSub({ food, made: true })} />`}
     ${sub?.copy && html`<${Choose} title="Copy from the day before" verb="Add these" items=${before} onClose=${() => setSub(null)} onDone=${xs => add(xs.map(({ id, at, ...x }) => x), xs.length > 1 ? `${xs.length} foods added` : null)} />`}`;

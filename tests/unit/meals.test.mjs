@@ -74,3 +74,19 @@ test('a corrected food keeps the amount and changes the numbers', async () => {
   const a = makeItem(f, 2, 'serving'), b = refresh(a, { ...f, name: 'Big bar', kcal: 500, portions: [['1 serving', 60]] }); assert.deepEqual([b.name, b.amount, b.unit, b.grams, b.kcal], ['Big bar', 2, 'serving', 120, 600]);
   assert.equal(refresh(makeItem(f, 80, 'g'), { ...f, kcal: 100 }).kcal, 80); assert.equal(scaleItems([a], 0.5)[0].grams, 50);
 });
+
+test('days get a shade by how close they came, and calories over the goal get their own', async () => {
+  const { grade } = await import('../../docs/js/nutrition.js'), g = { kcal: 2000, p: 100, c: 0, f: 0 }, at = (kcal, p) => { const x = grade({ kcal, p }, g); return `${x.p}/${x.kcal}`; };
+  assert.deepEqual([at(2000, 100), at(2200, 300), at(1700, 80), at(1000, 50), at(999, 49), at(2300, 0), at(2401, 0)], ['hit/hit', 'hit/hit', 'near/near', 'low/low', 'far/far', 'far/over', 'far/high']); assert.equal(grade({ kcal: 1, p: 1 }, null), null);
+});
+test('a food said on its own waits for an amount', async () => {
+  const { Listener, vocabulary } = await import('../../docs/js/kitchen.js'), chicken = { key: 'c1', name: 'Chicken', portions: [] }, egg = { key: 'c2', name: 'Egg', portions: [['1 large', 50]] };
+  const v = vocabulary([], new Map([['chicken', chicken], ['eggs', egg]])), say = (l, t, at) => l.hear(t.split(' ').map((word, i) => ({ word, start: at + i * 0.3, end: at + i * 0.3 + 0.28 }))).map(e => [e.type, e.food?.name, e.amount, e.unit].filter(x => x !== undefined).join(' '));
+  let l = new Listener(v); assert.deepEqual([say(l, 'chicken', 0), say(l, 'two hundred grams', 30)], [['food Chicken'], ['add Chicken 200 g']]);
+  l = new Listener(v); assert.deepEqual([say(l, 'eggs', 0), say(l, 'three', 5)], [['food Egg'], ['add Egg 3 each']]);
+  l = new Listener(v); say(l, 'chicken', 0); assert.deepEqual(say(l, 'two hundred grams', 60), ['need 200 g'], 'too long ago'); assert.deepEqual(say(new Listener(v), 'i really love chicken', 0), []); assert.deepEqual(say(new Listener(v), 'three', 0), []);
+});
+test('amounts to compare suit the food', async () => {
+  const { levels } = await import('../../docs/js/nutrition.js'), f = (kcal, portions, more) => ({ key: 'x', name: 'X', kcal, p: 1, c: 1, f: 1, portions, ...more }), show = (...a) => levels(...a).map(x => `${x.amount} ${x.unit}`).join();
+  assert.equal(show(f(120, [['4 oz', 113]])), '100 g,150 g,200 g,250 g'); assert.equal(show(f(884, [['1 tablespoon', 13.5], ['1 cup', 216]])), '0.5 tbsp,1 tbsp,2 tbsp,3 tbsp'); assert.equal(show(f(143, [['1 large', 50]])), '1 each,2 each,3 each,4 each'); assert.equal(show(f(120, []), 'oz'), '4 oz,6 oz,8 oz,10 oz'); assert.equal(levels(f(200, [['1 serving', 100]], { noGrams: true }))[1].kcal, 400);
+});

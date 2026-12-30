@@ -18,7 +18,7 @@ export function readSentence(q, bare) {
   const vocab = vocabulary([], names), out = [];
   for (const part of words(q).split(/,| and (?!a (?:half|quarter)\b)| plus |\+|&/)) {
     const r = understand(part, vocab), found = [...r.items, ...r.maybe].map(plate).filter(Boolean);
-    if (found.length) out.push(...found); else if (bare && r.food) out.push(one(r.food.food));
+    if (found.length) out.push(...found); else if (bare && r.food) out.push({ ...one(r.food.food), guess: true });
   }
   return out.filter(Boolean);
 }
@@ -29,6 +29,8 @@ export function hearFoods(items, events, text) {
   if (cmd?.type === 'remove') { const hit = items.findLast(x => x.food.key === cmd.food.key || x.name.toLowerCase().includes(cmd.name)); return items.filter(x => x !== hit); }
   if (cmd?.type === 'amend') { const it = last && makeItem(last.food, cmd.amount, cmd.unit || last.unit); return it ? [...items.slice(0, -1), { ...it, id: last.id }] : items; }
   const heard = events.filter(e => e.type === 'add' || e.type === 'maybe').map(plate).filter(Boolean), read = readSentence(text, true);
+  // "Chicken." "Two hundred grams." The first was only a guess at the amount
+  if (last?.guess && heard.length === 1 && heard[0].food.key === last.food.key) return [...items.slice(0, -1), { ...heard[0], id: last.id }];
   return [...items, ...(read.length > heard.length ? read : heard).map(x => ({ ...x, id: uid() }))];
 }
 
@@ -51,11 +53,11 @@ export function SaySheet({ verb, onAdd, onClose }) {
     return () => { live = false; mic.current = null; document.removeEventListener('visibilitychange', seen); closeEars(); };
   }, [again]);
   const say = { loading: 'Getting ready to listen', download: `Getting the voice engine, ${Math.round(got * 100)}% of 45 MB. This happens once.`, live: 'Listening', no: WHY[why][0] }[stage];
-  if (edit) return html`<${AmountSheet} food=${edit.food} item=${edit} verb="Save" onClose=${() => setEdit(null)} onSave=${it => { setItems(l => l.map(x => x.id === edit.id ? { ...it, id: x.id } : x)); setEdit(null); }} onDelete=${() => { setItems(l => l.filter(x => x.id !== edit.id)); setEdit(null); }} />`;
+  if (edit) return html`<${AmountSheet} food=${edit.food} item=${edit} verb="Save" onClose=${() => setEdit(null)} onSave=${(it, say, fresh) => { setItems(l => l.map(x => x.id === edit.id ? { ...it, id: x.id } : x)); setEdit(null); if (fresh) setAgain(n => n + 1); }} onDelete=${() => { setItems(l => l.filter(x => x.id !== edit.id)); setEdit(null); }} />`;
   return html`<${Sheet} title="Say what you ate" onClose=${onClose}>
     <div class=${`saying ${stage === 'live' ? 'on' : ''}`} role="status"><${Icon} n="mic" /><b>${say}</b></div>
     ${stage === 'no' ? html`<p>${why === 'mic' ? 'Allow it for RepCheck in your phone settings, then try again.' : why === 'offline' ? WHY.offline[1] : 'You can type what you ate in the search box instead.'}</p><button class="btn" onClick=${() => setAgain(n => n + 1)}>Try again</button>`
       : html`<p class="soft saidline" aria-hidden="true">${heard ? `“${heard.split(' ').slice(-12).join(' ')}”` : items.length ? '' : 'Try “two eggs and a banana”'}</p>`}
     ${items.length ? html`<ul class="list">${items.map(x => html`<li class="row" key=${x.id}><button class="t" style="text-align:left" onClick=${() => setEdit(x)}><b>${x.name}</b><span class="s num">${amountText(x)} · ${n0(x.kcal)} cal</span></button><${IconBtn} n="x" label=${`Remove ${x.name}`} onClick=${() => setItems(l => l.filter(y => y !== x))} /></li>`)}</ul><${Macros} m=${total(items)} />
-      <p class="soft small">Tap a food to change the amount, or keep talking.</p><${SaveBar} onClick=${() => onAdd(items.map(({ id, ...x }) => x))}>${verb}</${SaveBar}>` : null}</${Sheet}>`;
+      <p class="soft small">Tap a food to change the amount, or keep talking.</p><${SaveBar} onClick=${() => onAdd(items.map(({ id, guess, ...x }) => x))}>${verb}</${SaveBar}>` : null}</${Sheet}>`;
 }

@@ -248,3 +248,22 @@ a.btn{color:inherit;text-decoration:none}a.btn.go{color:var(--on-go)}a.note.row{
 .saying{display:flex;align-items:center;gap:10px;padding:14px 18px;border-radius:18px;background:var(--sunk)}.saying.on{background:#0c5540;color:#fff}.saying .i{flex:none}.saidline{min-height:26px}
 .more{display:inline-flex;align-items:center;min-height:44px;font-weight:600;color:var(--go-text);text-decoration:none}
 input[type=date].text{appearance:none;-webkit-appearance:none;min-width:0}
+
+/* Days of food: protein over calories, colored by how close they came */
+.p{--1:#d2f1df;--2:#98dcb7;--3:#4db684;--4:#0b6b43}.kcal{--1:#d9e7fc;--2:#a5c7f6;--3:#639de9;--4:#1c4fa1}:is(.p,.kcal){--t:#0b1a2a}.far{--g:var(--1)}.low{--g:var(--2)}.near{--g:var(--3)}:is(.p,.kcal).hit{--g:var(--4);--t:#fff}.over{--g:#ffb65c}:is(.p,.kcal).high{--g:#c2410c;--t:#fff}
+@media (prefers-color-scheme:dark){.p{--1:#17382b;--2:#1f5a41;--3:#2c7f5c;--4:#63e0a5}.kcal{--1:#1a2f52;--2:#24477f;--3:#2f64b5;--4:#86baff}:is(.p,.kcal){--t:#fff}:is(.p,.kcal).hit{--t:#06140d}:is(.p,.kcal).over{--g:#a8500f}:is(.p,.kcal).high{--g:#ff9a4d;--t:#1d0c00}}
+.day.fday{position:relative;min-height:66px;padding:0;gap:0;overflow:hidden;background:var(--card);justify-content:flex-start;align-items:stretch;border-radius:12px;color:var(--ink)}
+.fday small{font-weight:600;font-size:12px;line-height:19px;color:var(--soft)}.fday.later{background:none}
+.fday b{flex:1;display:grid;place-items:center;font:700 clamp(14px,4.200vw,18px)/1 var(--big);white-space:nowrap}.fday b:is(.p,.kcal){background:var(--g);color:var(--t)}.fday b+b{border-top:1.5px solid var(--card)}
+.fday.now:after{content:"";position:absolute;inset:0;border:2.5px solid var(--ink);border-radius:12px;pointer-events:none}.day.fday.now{box-shadow:none}
+.gkey{display:flex;flex-wrap:wrap;gap:6px 18px;font-weight:600;font-size:14px;margin:-6px 0 -8px}.gkey>span,.scale{display:flex;align-items:center;gap:6px}.scale{gap:2px}.scale i{width:14px;height:14px;border-radius:4px;background:var(--g)}
+.days{grid-template-columns:repeat(7,minmax(0,1fr))}.pips{display:flex;gap:3px;text-decoration:none}.days .pips i{width:11px;height:11px;padding:0;border-radius:50%;background:var(--g,var(--line));box-shadow:0 0 0 1.5px var(--card)}
+
+/* Cooking: each ingredient's numbers, and comparing amounts */
+.cooked{display:flex;flex-direction:column;overflow:hidden;max-height:38dvh;margin:4px 0 12px}.cooked ul{overflow:auto;min-height:0}
+.cols4{display:grid!important;grid-template-columns:minmax(0,1fr) 62px 58px;gap:8px;align-items:center;padding:8px 16px}.cols4 b{text-align:right}.cols4 em{font-style:normal;font-size:14px;font-weight:600;color:#fff;text-align:right}.cooked>.cols4:first-child{padding-bottom:0}.cooked small{display:block;font-size:15px;font-weight:500}
+.cooked .all{border-top:1px solid var(--line);min-height:46px;flex:none}
+.sizes{width:100%;display:flex;flex-direction:column;gap:8px;margin:8px 0 4px}.sizes button{display:grid;grid-template-columns:78px minmax(20px,1fr) auto 64px;gap:10px;align-items:center;min-height:54px;padding:6px 14px;border-radius:16px;background:var(--sunk);text-align:left;font-weight:600;font-size:16px}.sizes b{font:700 23px/1 var(--big)}.sizes small{display:block;font:500 14px/1.2 Barlow}.sizes i{height:10px;border-radius:5px;background:var(--sunk);overflow:hidden}.sizes u{display:block;height:100%;background:#fff}.sizes span:last-child{text-align:right}
+.now.sizing{overflow:auto;justify-content:safe center}.cook .sizing .name{font-size:clamp(28px,8vw,38px)}.sizing .fade{font-size:16px}.sizing~.cooked>:not(.all){display:none!important}.sizing~.cooked .all{border:0}
+@media (max-height:700px){.sizes button{min-height:46px}.sizes{gap:6px;margin:2px 0}.sizing .left{font-size:15px}}@media (max-width:360px){.sizes button{grid-template-columns:66px 1fr 56px;font-size:15px;gap:6px;padding:6px 12px}.sizes i{display:none}}
+.days .day.on .pips i{width:9px;height:9px}@media (max-width:360px){.days .day.on em{gap:1px}.days .day.on .pips{gap:2px}.days .day.on .pips i{width:7px;height:7px}.day.on em>:not(:last-child){width:14px!important}}

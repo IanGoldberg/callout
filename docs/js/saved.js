@@ -3,14 +3,14 @@ import { html, useState, useEffect, Icon, IconBtn, Sheet, Stepper, Seg, SaveBar,
 import { db, eat, putFood, removeFood, putMeal, removeMeal } from './store.js';
 import { loadFoods } from './foods.js';
 import { dayKey, dayStart, scale, scaleItems, amountText, perServing } from './nutrition.js';
-import { AmountSheet, AddIngredient, CustomFood, FoodPicker, Macros, n0, SaveFood, bank, inBank } from './food-ui.js';
+import { AmountSheet, AddIngredient, CustomFood, FoodPicker, Macros, n0, SaveFood, inBank } from './food-ui.js';
 import { ScanSheet } from './scan.js';
 import { newCook } from './cook.js';
 import { mealLink, decodeMeal, mealCodeIn } from './share.js';
 import { uid } from './model.js';
 
 const Up = ({ to = '/saved', label = 'Back', onClick, children }) => html`<div class="bar"><${IconBtn} n="back" label=${label} onClick=${onClick || (() => go(to))} /><div>${children}</div></div>`;
-export const FoodTabs = ({ at }) => html`<${Seg} label="Show" value=${at} onChange=${v => go(v === 'saved' ? '/saved' : '/meals')} options=${[['today', 'Today'], ['saved', 'Saved']]} />`;
+export const FoodTabs = ({ at }) => html`<${Seg} label="Show" value=${at} onChange=${v => go(v === 'today' ? '/meals' : `/${v}`)} options=${[['today', 'Today'], ['saved', 'Saved'], ['days', 'History']]} />`;
 /** Food added to an earlier day lands at noon, today's at the current time. */
 export const stamp = day => day === dayKey(Date.now()) ? Date.now() : dayStart(day) + 12 * 36e5;
 export const logMeal = (m, day, servings = 1) => eat([{ name: m.name, amount: servings, unit: 'serving', grams: m.items.reduce((a, x) => a + x.grams, 0) / m.servings * servings, ...scale(perServing(m), servings), mealId: m.id, items: scaleItems(m.items, 1 / m.servings) }], stamp(day));
@@ -21,7 +21,7 @@ const has = (text, q) => q.toLowerCase().split(/\s+/).every(w => text.toLowerCas
 function FoodCard({ food, onUse, onEdit, onClose }) {
   const gone = () => { removeFood(food.key); onClose(); toast(`${food.name} deleted`, () => putFood(food)); }, inMeals = db.saved.filter(m => m.items.some(x => x.food?.key === food.key));
   return html`<${Sheet} title=${food.name} onClose=${onClose}><p class="soft">${food.noGrams ? 'In one serving' : 'In 100 grams'}</p><${Macros} m=${food} />
-    ${food.say && html`<p>While cooking, say <b>“${food.say}”</b>.</p>`}${inMeals.length ? html`<p class="soft">Used in ${inMeals.map(m => m.name).join(', ')}.</p>` : null}
+    ${food.say && html`<p>Nickname: <b>“${food.say}”</b></p>`}${inMeals.length ? html`<p class="soft">Used in ${inMeals.map(m => m.name).join(', ')}.</p>` : null}
     <div class="two"><button class="btn" onClick=${onEdit}><${Icon} n="edit" />Edit</button><button class="btn bad" onClick=${gone}><${Icon} n="trash" />Delete</button></div>
     <${SaveBar} onClick=${onUse}>Add to today</${SaveBar}></${Sheet}>`;
 }
@@ -30,7 +30,7 @@ export function Saved() {
   const [q, setQ] = useState(''), [sub, setSub] = useState(null), [all, setAll] = useState(false), [t, setT] = useState(''), shut = () => setSub(null), kept = () => { shut(); toast('Saved to your foods'); };
   useEffect(() => { loadFoods().catch(() => {}); }, []);
   const foods = db.foods.filter(f => has(`${f.name} ${f.say || ''}`, q)).sort(byName), meals = db.saved.filter(m => m.items.length && has(`${m.name} ${m.items.map(x => x.name).join(' ')}`, q)).sort(byName), few = all || q ? meals : meals.slice(0, 6);
-  const take = f => { if (inBank(f)) return setSub({ food: db.foods.find(x => x.key === f.key) }); shut(); bank(f, save => setSub({ save })); };
+  const take = f => { if (inBank(f)) return setSub({ food: db.foods.find(x => x.key === f.key) }); setSub({ save: f }); };
   const paste = async () => { const c = mealCodeIn(t), m = c && await decodeMeal(c); if (!m) return toast("That doesn't look like a RepCheck meal link"); await putMeal(m); go(`/meal/${m.id}`); };
   const own = f => f.key[0] === 'm' || f.barcode, empty = !db.foods.length && !db.saved.length;
   return html`<main class="page"><div class="head"><h1>Food</h1><button class="btn newbtn" onClick=${() => setSub({ menu: true })}><${Icon} n="plus" />New</button></div><${FoodTabs} at="saved" />

@@ -3,18 +3,18 @@ import { html, useState, useEffect, useRef, Icon, IconBtn, Sheet, Stepper, Toggl
 import { db, setCook, setting, eat, putMeal } from './store.js';
 import { list, loadFoods } from './foods.js';
 import { vocabulary, grammar, Listener } from './kitchen.js';
-import { makeItem, total, amountText, scale, scaleItems } from './nutrition.js';
+import { makeItem, total, amountText, scale, scaleItems, levels, goalsOn, dayKey } from './nutrition.js';
 import { audio as A, fetchVoice, voiceReady } from './runner.js';
 import { uid } from './model.js';
-import { AmountSheet, FoodPicker, AddIngredient, Macros, n0 } from './food-ui.js';
+import { AmountSheet, FoodPicker, AddIngredient, SaveFood, Macros, n0 } from './food-ui.js';
 
-export const kit = { stage: null, progress: 0, level: 0, heard: '', need: null, flash: null, why: null, subs: new Set() };
+export const kit = { stage: null, progress: 0, level: 0, heard: '', need: null, size: null, flash: null, why: null, subs: new Set() };
 const tell = () => kit.subs.forEach(f => f());
 let L = null, ear = null, ticker = 0, lock = null, retry = 0, quiet = 0;
 
 /** "Rice (dry)" is said as "rice" */
 const bare = name => name.replace(/ \((raw|dry)\)$/, '');
-const planned = () => (db.cook?.mine || []).map(m => ({ food: m.food, say: [m.say || '', bare(m.food.name), ...(m.names || [])].filter(Boolean) }));
+const planned = () => (db.cook?.mine || []).map(m => ({ food: m.food, say: [(db.foods.find(f => f.key === m.food.key) || m).say || '', bare(m.food.name), ...(m.names || [])].filter(Boolean) }));
 /** Every food name to listen for: the everyday list, your saved foods, and what this dish needs. */
 export function ears() {
   const common = new Map(list.names);
@@ -36,6 +36,8 @@ async function speak(text) { if (!db.settings.sayBack) return; L?.deafen(true); 
 export function act(events) {
   if (!db.cook) return;
   for (const e of events) {
+    const sizing = kit.size;
+    if (e.type !== 'food') kit.size = null;
     if (e.type === 'add' || e.type === 'maybe') {
       const item = makeItem(e.food, e.amount, e.unit);
       if (!item) { change({ maybe: [...db.cook.maybe, { id: uid(), food: e.food, name: e.food.name, amount: e.amount, unit: e.unit }].slice(-6) }); A.beep('switch'); continue; }
@@ -46,7 +48,9 @@ export function act(events) {
       if (!again) addItem(item, e.check ? { check: true } : {});
       flash('add', item); A.beep('ok'); speak(`${amountText(item)} ${bare(item.name)}`);
     } else if (e.type === 'need') { kit.need = { ...e, at: Date.now() }; A.beep('switch'); }
+    else if (e.type === 'food') { kit.size = { food: e.food, at: Date.now() }; kit.need = null; A.beep('tick'); }
     else if (e.type === 'undo') {
+      if (sizing) continue;
       if (kit.need) { kit.need = null; continue; }
       const last = db.cook.items.at(-1); if (!last) continue;
       removeItem(last.id); flash('undo', last, 'Removed'); A.beep('end'); speak(`Removed ${bare(last.name)}`);
@@ -90,7 +94,7 @@ function listen() {
 /** Must be called straight from a tap, so the phone lets the app use sound and the microphone. */
 export async function startCooking() {
   A.unlock(); A.setBase('ambient');
-  Object.assign(kit, { stage: 'loading', progress: 0, heard: '', need: null, flash: null, why: null }); tell();
+  Object.assign(kit, { stage: 'loading', progress: 0, heard: '', need: null, size: null, flash: null, why: null }); tell();
   const mine = kit.run = Symbol(), live = () => kit.run === mine;
   try {
     if (!(await openEars({ live, onDownload: p => { kit.stage = 'download'; kit.progress = p; tell(); }, onLoad: () => { kit.stage = 'loading'; tell(); } }))) return;
@@ -109,6 +113,7 @@ function tick() {
   kit.level = L.getLevel();
   if (quiet && Date.now() > quiet && !A.isSpeaking()) { quiet = 0; L.deafen(false); }
   if (kit.need && Date.now() - kit.need.at > 20000) kit.need = null;
+  if (kit.size && Date.now() - kit.size.at > 45000) kit.size = null;
   // A call or Siri can take the microphone away without telling the page
   if (!L.micLive() && !document.hidden && Date.now() > retry) { retry = Date.now() + 4000; wake(); }
   tell();
@@ -126,11 +131,13 @@ export function review() { kit.run = null; hush(); kit.stage = 'review'; tell();
 function leave(discard) { kit.run = null; hush(); kit.stage = null; if (discard) setCook(null); tell(); }
 
 /** Start listening again with new words, after a food was saved or named mid-cook. */
-const learn = () => { if (kit.stage === 'live') listen(); };
+const learn = () => { if (kit.stage === 'live') { kit.size = null; listen(); } };
+/** Close the card that compares amounts. An amount said later no longer belongs to it. */
+const noSize = () => { kit.size = null; if (ear) ear.half = null; tell(); };
 /** Ingredients picked by hand. A food with its own spoken name is listened for from now on. */
 function pickItems(items, food) {
   change({ items: [...db.cook.items, ...items.map(x => ({ ...x, id: uid(), at: Date.now() }))] });
-  if (food?.say && !db.cook.mine.some(x => x.food.key === food.key)) change({ mine: [...db.cook.mine, { food, say: food.say, names: [] }] });
+  if (food?.say) change({ mine: [...db.cook.mine.filter(x => x.food.key !== food.key), { food, say: food.say, names: [] }] });
   learn();
 }
 const throwOut = () => { const c = db.cook; leave(true); if (c?.items.length) toast('Thrown out', () => setCook(c)); };
@@ -139,22 +146,24 @@ export const newCook = (from = {}) => setCook({ id: uid(), start: 0, mine: [], i
 
 /** Pick ingredients beforehand, then start listening. */
 export function CookPlan() {
-  const [pick, setPick] = useState(false);
+  const [pick, setPick] = useState(false), [name, setName] = useState(null);
   useEffect(() => { loadFoods().catch(() => toast('Connect to the internet once to get the food list')); }, []);
   const c = db.cook, mine = c?.mine || [], begin = () => { if (!db.cook) newCook(); startCooking(); };
   const add = f => { if (!db.cook) newCook(); const m = { food: f, say: f.say || '', names: f.names || [] }; if (!db.cook.mine.some(x => x.food.key === f.key)) setCook({ ...db.cook, mine: [...db.cook.mine, m] }); };
+  const nick = m => (db.foods.find(f => f.key === m.food.key) || m).say;
   return html`<main class="page sub act"><div class="bar"><${IconBtn} n="back" label="Back" onClick=${() => go('/meals')} /></div>
     <div><h1>Cook</h1><p style="margin-top:10px">Say what goes in while you cook, and RepCheck adds it up. It ignores the rest of the conversation.</p></div>
     ${c?.items.length ? html`<div class="note"><b>You have a meal in progress</b><p class="soft">${c.items.length} ${c.items.length === 1 ? 'ingredient' : 'ingredients'}, ${n0(total(c.items).kcal)} cal</p><div class="two"><button class="btn" onClick=${review}>Finish it</button><button class="btn bad" onClick=${throwOut}>Throw it out</button></div></div>` : null}
     <section class="sec"><div class="head"><h2>Ingredients</h2><span class="soft">optional</span></div><p class="soft">Common foods work without a list. Adding yours first makes it better at hearing them.</p>
-      ${mine.length ? html`<ul class="list">${mine.map(m => html`<li class="row"><span class="t"><b>${m.food.name}</b><span class="s">${n0(m.food.kcal)} cal, ${n0(m.food.p)} g protein ${m.food.noGrams ? 'a serving' : 'in 100 g'}</span></span><${IconBtn} n="x" label=${`Remove ${m.food.name}`} onClick=${() => setCook({ ...db.cook, mine: mine.filter(x => x !== m) })} /></li>`)}</ul>` : null}
+      ${mine.length ? html`<ul class="list">${mine.map(m => html`<li class="row"><button class="t" style="text-align:left" onClick=${() => setName(m.food)}><b>${m.food.name}</b><span class="s">${n0(m.food.kcal)} cal, ${n0(m.food.p)} g protein ${m.food.noGrams ? 'a serving' : 'in 100 g'}</span>${nick(m) && html`<span class="s">Say “${nick(m)}”</span>`}</button><${IconBtn} n="x" label=${`Remove ${m.food.name}`} onClick=${() => setCook({ ...db.cook, mine: mine.filter(x => x !== m) })} /></li>`)}</ul>` : null}
       <button class="btn" onClick=${() => setPick(true)}><${Icon} n="plus" />Add an ingredient</button></section>
     <a class="note row" href="#/saved"><${Icon} n="star" /><span class="t"><b>Saved foods</b><span class="s">${db.foods.length ? `${db.foods.length} saved. It knows these too.` : 'Scan or search foods ahead of time'}</span></span><${Icon} n="right" /></a>
     <section class="sec"><h2>What to say</h2><ul class="note"><li><b>“200 grams of chicken breast”</b></li><li><b>“Two tablespoons of olive oil”</b></li><li><b>“Three eggs”</b></li><li><b>“Undo that”</b> or <b>“make that 150 grams”</b></li></ul></section>
     <div class="list"><${Toggle} title="Say it back" sub="Reads out each ingredient. It can't hear you while it talks." on=${db.settings.sayBack} onChange=${v => setting('sayBack', v)} /></div>
     <p class="soft small">Keep RepCheck open and your phone plugged in for long cooks. Music on this phone pauses while it listens. Nothing you say leaves your phone.</p>
     <div class="dock"><button class="btn go xl" onClick=${begin}><${Icon} n="mic" />Start listening</button></div></main>
-    ${pick && html`<${FoodPicker} title="Add an ingredient" dish onPick=${add} onClose=${() => setPick(false)} />`}`;
+    ${pick && html`<${FoodPicker} title="Add an ingredient" dish onPick=${add} onClose=${() => setPick(false)} />`}
+    ${name && html`<${SaveFood} food=${name} onClose=${() => setName(null)} onSave=${() => { setName(null); toast('Nickname saved'); }} />`}`;
 }
 
 export const WHY = { mic: ["The microphone isn't allowed", 'Allow it for RepCheck in your phone settings, then try again. You can still add ingredients by tapping.'], offline: ["You're offline", 'The voice engine needs one download (45 MB). After that it works anywhere.'], unsupported: ["This browser can't listen", 'You can still add ingredients by tapping.'], engine: ["The voice engine didn't start", 'Close other apps and try again, or add ingredients by tapping.'] };
@@ -163,27 +172,37 @@ function Row({ x, onEdit }) {
   return html`<li><button class="row" onClick=${() => onEdit(x)}><span class="t"><b>${x.name}</b><span class="s num">${amountText(x)}${x.check ? ' · check this' : ''}</span></span><span class="val num">${n0(x.kcal)} cal</span></button></li>`;
 }
 
+/** A food said on its own: what a few amounts of it would add, before anything is added. */
+function Sizes({ food }) {
+  const used = [...db.eaten, ...db.cook.items].findLast(x => x.food?.key === food.key), rows = levels(food, used?.unit), top = Math.max(...rows.map(x => food.p >= 1 ? x.p : x.kcal), 0.1);
+  const today = dayKey(Date.now()), g = goalsOn(db.goalLog, db.goals, today), sum = g && total([...db.eaten.filter(x => dayKey(x.at) === today), ...db.cook.items]), p = g && g.p - sum.p, kcal = g && g.kcal - sum.kcal;
+  return html`<div class="name">${bare(food.name)}</div><p class="fade">How much? Say an amount or tap one.</p>
+    <div class="sizes">${rows.map(x => html`<button onClick=${() => { addItem(x); flash('add', x); A.beep('ok'); noSize(); }}><b class="num">${amountText(x)}${x.unit !== 'g' && !food.noGrams && html`<small>${n0(x.grams)} g</small>`}</b><i><u style=${`width:${(food.p >= 1 ? x.p : x.kcal) / top * 100}%`}></u></i><span class="num">${n0(x.p)} g protein</span><span class="num">${n0(x.kcal)} cal</span></button>`)}</div>
+    ${g && html`<p class="fade left">Left after this dish: ${p > 0 ? `${n0(p)} g protein` : 'protein goal reached'}, ${kcal >= 0 ? `${n0(kcal)} cal` : `${n0(-kcal)} cal over`}</p>`}
+    <button class="restbtn" onClick=${noSize}>Not now</button>`;
+}
+
 export function CookScreen() {
   const [, force] = useState(0), [edit, setEdit] = useState(null), [pick, setPick] = useState(null), [ask, setAsk] = useState(null), [end, setEnd] = useState(false);
   useEffect(() => { const f = () => force(n => n + 1); kit.subs.add(f); return () => kit.subs.delete(f); }, []);
   const c = db.cook;
   if (!c) return null;
-  const sheets = html`${edit && html`<${AmountSheet} food=${edit.food} item=${edit} verb="Save" onClose=${() => setEdit(null)} onSave=${it => { editItem(edit.id, { ...it, check: false }); setEdit(null); }} onDelete=${() => { removeItem(edit.id); setEdit(null); }} />`}
+  const sheets = html`${edit && html`<${AmountSheet} food=${edit.food} item=${edit} verb="Save" onClose=${() => setEdit(null)} onSave=${(it, say, fresh) => { editItem(edit.id, { ...it, check: false }); setEdit(null); if (fresh) learn(); }} onDelete=${() => { removeItem(edit.id); setEdit(null); }} />`}
     ${pick && html`<${AddIngredient} title=${pick.amount ? `${amountText(pick)} of what?` : 'Add an ingredient'} verb="Add to this dish" cooking preset=${pick.amount ? pick : null} onClose=${() => { setPick(null); learn(); }} onItems=${(items, food) => { pickItems(items, food); setPick(null); }} />`}
-    ${ask && html`<${AmountSheet} food=${ask} verb="Add to this dish" onClose=${() => setAsk(null)} onSave=${it => { addItem(it); setAsk(null); }} />`}`;
+    ${ask && html`<${AmountSheet} food=${ask} verb="Add to this dish" onClose=${() => setAsk(null)} onSave=${(it, say, fresh) => { addItem(it); setAsk(null); if (fresh) learn(); }} />`}`;
   if (kit.stage === 'review') return html`<${Review} c=${c} setEdit=${setEdit} setPick=${setPick} setAsk=${setAsk} />${sheets}`;
   if (kit.stage === 'loading' || kit.stage === 'download') return html`<div class="live cook"><div class="load"><h1>${kit.stage === 'download' ? 'Getting the voice engine' : 'Getting ready to listen'}</h1><p>${kit.stage === 'download' ? 'One 45 MB download, then it works offline.' : 'Allow the microphone if your phone asks.'}</p><div class="prog"><i style=${`width:${kit.stage === 'download' ? Math.round(kit.progress * 100) : 100}%`}></i></div></div><button class="btn" style="background:var(--sunk)" onClick=${() => leave(false)}>Cancel</button></div>`;
   if (kit.stage === 'novoice') return html`<div class="live cook"><div class="load"><h1>${WHY[kit.why][0]}</h1><p>${WHY[kit.why][1]}</p><button class="btn go" onClick=${startCooking}>Try again</button><button class="btn" style="background:var(--sunk)" onClick=${review}>Add by tapping</button><button class="btn" style="background:none" onClick=${() => leave(false)}>Not now</button></div></div>`;
   const on = kit.stage === 'live', sum = total(c.items), fl = kit.flash && Date.now() - kit.flash.at < 6000 ? kit.flash : null, last = c.items.at(-1), show = fl?.item || last;
   return html`<div class="live cook ${on ? '' : 'paused'}">
     <div class="top"><${IconBtn} n="x" label="Stop cooking" onClick=${() => c.items.length || c.maybe.length ? setEnd(true) : leave(true)} /><div class=${`mic ${on ? 'on' : ''}`} style=${`--lv:${Math.min(1, kit.level * 12).toFixed(2)}`}><${Icon} n="mic" /><span>${on ? 'Listening' : 'Not listening'}</span><u></u></div><${IconBtn} n="plus" label="Add an ingredient" onClick=${() => setPick({})} /></div>
-    <div class="now" key=${show?.id || show?.name || 'none'}>${kit.need ? html`<div class="fade">Heard</div><div class="big">${amountText(kit.need)}</div><div class="name">of what?</div><button class="restbtn" onClick=${() => { setPick({ amount: kit.need.amount, unit: kit.need.unit }); kit.need = null; }}>Pick the food</button>`
+    <div class=${`now ${kit.size ? 'sizing' : ''}`} key=${kit.size ? kit.size.food.key : show?.id || show?.name || 'none'}>${kit.size ? html`<${Sizes} food=${kit.size.food} />` : kit.need ? html`<div class="fade">Heard</div><div class="big">${amountText(kit.need)}</div><div class="name">of what?</div><button class="restbtn" onClick=${() => { setPick({ amount: kit.need.amount, unit: kit.need.unit }); kit.need = null; }}>Pick the food</button>`
       : show ? html`<div class="fade" role="status">${fl?.kind === 'undo' ? 'Removed' : 'Added'}</div><div class="big num" style=${fl?.kind === 'undo' ? 'text-decoration:line-through' : ''}>${amountText(show)}</div><div class="name">${show.name}</div>`
-      : html`<div class="name">${on ? 'Say an ingredient' : 'Paused'}</div><p class="fade">${on ? '“200 grams of chicken breast”' : 'Tap Listen when you start again.'}</p>`}
-      ${on && html`<p class="heard fade" aria-hidden="true">${kit.heard.split(' ').slice(-9).join(' ')}</p>`}</div>
+      : html`<div class="name">${on ? 'Say an ingredient' : 'Paused'}</div><p class="fade">${on ? '“200 grams of chicken breast”, or just “chicken breast” to compare amounts' : 'Tap Listen when you start again.'}</p>`}
+      ${on && !kit.size && html`<p class="heard fade" aria-hidden="true">${kit.heard.split(' ').slice(-9).join(' ')}</p>`}</div>
     ${c.maybe.length ? html`<div class="ask"><span class="t"><small>Did you add this?</small><b>${amountText(c.maybe.at(-1))} ${c.maybe.at(-1).name}</b></span><button onClick=${() => { const { id, ...m } = c.maybe.at(-1); change({ maybe: c.maybe.slice(0, -1) }); if (m.grams) addItem(m); else setAsk(m.food); }}>Yes</button><button onClick=${() => change({ maybe: c.maybe.slice(0, -1) })}>No</button></div>` : null}
-    <ul class="cooked">${[...c.items].reverse().map(x => html`<li key=${x.id}><button onClick=${() => setEdit(x)}><span>${x.name}</span><b class="num">${amountText(x)}${x.check ? ' ?' : ''}</b></button></li>`)}</ul>
-    <div class="sum num"><b>${n0(sum.kcal)} cal</b><b>${n0(sum.p)} g protein</b></div>
+    <div class="cooked"><div class="cols4"><span></span><em>protein</em><em>cal</em></div><ul>${[...c.items].reverse().map(x => html`<li key=${x.id}><button class="cols4" onClick=${() => setEdit(x)}><span>${x.name}<small class="num">${amountText(x)}${x.check ? ' ?' : ''}</small></span><b class="num">${n0(x.p)} g</b><b class="num">${n0(x.kcal)}</b></button></li>`)}</ul>
+      <div class="cols4 all"><span>Total</span><b class="num">${n0(sum.p)} g</b><b class="num">${n0(sum.kcal)}</b></div></div>
     <div class="acts"><button aria-label=${on ? 'Pause listening' : 'Listen'} onClick=${on ? pause : startCooking}>${on ? html`<${Icon} n="pause" />` : 'Listen'}</button><button class="main" onClick=${review}>Done</button><button disabled=${!c.items.length} onClick=${() => act([{ type: 'undo' }])}>Undo</button></div>
     ${end && html`<div class="plainsheet"><${Sheet} title="Stop cooking?" onClose=${() => setEnd(false)}><button class="btn go" onClick=${() => { setEnd(false); review(); }}>Look over the list</button><button class="btn" onClick=${() => { setEnd(false); leave(false); go('/meals'); }}>Keep it for later</button><button class="btn bad" onClick=${throwOut}>Throw it out</button></${Sheet}></div>`}
     <div class="plainsheet">${sheets}</div></div>`;

@@ -223,6 +223,8 @@ export function agree(plain, tuned, vocab) {
   if (p.command) return p;
   if (t.command && plain.length <= 7 && alike(sound(textOf(plain)), sound(textOf(tuned))) >= 0.55) return t;
   const chat = textOf(plain), heard = [...t.items, ...t.maybe];
+  // A food on its own: the plain hearing often misspells a nickname, so take the tuned one when it sounds the same
+  if (!heard.length && t.food && !t.amount && !p.food && !p.amount && !p.items.length && !p.maybe.length && plain.length <= 4 && !TALK.test(chat) && alike(sound(chat.replace(/ /g, '')), sound(t.food.name.replace(/ /g, ''))) >= (t.food.mine ? 0.55 : 0.7)) return { ...none, food: t.food };
   if (!heard.length) return p.items.length || p.maybe.length ? p : t.amount && !p.amount && !TALK.test(chat) && plain.some(x => UNITS.has(x.word)) && plain.length <= 8 ? { ...none, amount: t.amount } : p;
   const out = { ...none, items: [], maybe: [] };
   for (const x of heard) {
@@ -258,20 +260,31 @@ export function agree(plain, tuned, vocab) {
   return out;
 }
 
+const CHOOSE = 45; // a food said on its own waits longer: its amounts are on the screen
 const HOLD = 9; // seconds to wait for the other half of an ingredient
 /** Remembers half an ingredient across a pause: "chicken breast" ... "two hundred and thirty grams". */
+/** A number and nothing else that matters, or null. */
+function justNumber(text) {
+  const w = tidy(text); if (w.length > 6) return null;
+  for (let i = 0; i < w.length; i++) { const n = number(w, i); if (n && n.n > 0 && !/^an?$/.test(w[i])) return [...w.slice(0, i), ...w.slice(n.to)].every(x => FILLER.has(x)) ? n.n : null; }
+  return null;
+}
 export class Listener {
   constructor(vocab) { this.vocab = vocab; this.half = null; }
   /**
    * plain and tuned are the two recognizers' words over the same stretch of sound, with times in seconds.
-   * Returns a list of { type: 'add' | 'maybe' | 'need' | 'undo' | 'amend' | 'remove' | 'pause', ... }
+   * Returns a list of { type: 'add' | 'maybe' | 'need' | 'undo' | 'amend' | 'remove' | 'pause' | 'food', ... }
+   * 'food' is a food said on its own: it isn't added until an amount follows.
    */
   hear(plain, tuned = []) {
     const out = [];
     for (const ph of phrases(plain)) {
       const a = ph[0].start - 0.3, b = ph.at(-1).end + 0.3, now = ph[0].start;
       const r = tuned.length ? agree(ph, tuned.filter(w => mid(w) > a && mid(w) < b), this.vocab) : understand(textOf(ph), this.vocab);
-      if (this.half && now - this.half.at > HOLD) this.half = null;
+      if (this.half && now - this.half.at > (this.half.food ? CHOOSE : HOLD)) this.half = null;
+      // "Eggs." "Three."
+      const bare = this.half?.food && !r.command && !r.amount && !r.items.length && !r.maybe.length && justNumber(textOf(ph));
+      if (bare) { const f = this.half.food, unit = bare < 20 && (f.food.noGrams || toGrams(f.food, 1, 'each')) ? 'each' : bare >= 20 ? 'g' : null; if (unit) { out.push({ type: 'add', food: f.food, name: f.name, amount: bare, unit, sure: true }); this.half = null; continue; } }
       if (r.command) { out.push(r.command); this.half = null; continue; }
       for (const x of r.items) out.push({ type: 'add', ...x });
       for (const x of r.maybe) out.push({ type: 'maybe', ...x });
@@ -279,7 +292,7 @@ export class Listener {
       if (r.amount && this.half?.food) { out.push({ type: 'add', food: this.half.food.food, name: this.half.food.name, ...r.amount, sure: true }); this.half = null; }
       else if (r.food && this.half?.amount) { out.push({ type: 'add', food: r.food.food, name: r.food.name, ...this.half.amount, sure: true }); this.half = null; }
       else if (r.amount) { this.half = { amount: r.amount, at: ph.at(-1).end }; out.push({ type: 'need', ...r.amount }); }
-      else if (r.food) this.half = { food: r.food, at: ph.at(-1).end };
+      else if (r.food) { this.half = { food: r.food, at: ph.at(-1).end }; out.push({ type: 'food', food: r.food.food, name: r.food.name }); }
     }
     return out;
   }

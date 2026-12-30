@@ -6,7 +6,7 @@ const btn = (page, name) => page.getByRole('button', { name, exact: true });
 
 run('first visit to first workout', async (p, page) => {
   await page.goto(p.site.url); await btn(page, 'Kettlebell').click(); await btn(page, 'Max').click(); await btn(page, 'Next').click(); await btn(page, 'By tapping').click(); await btn(page, "Let's go").click();
-  await page.getByText('Kettlebell basics').first().waitFor(); const s = await saved(p, 'settings'); assert.deepEqual([s.coach, s.logging, s.onboarded, s.equipment], ['max', 'tap', true, ['db', 'bench', 'kb']]);
+  await btn(page, 'Saved').click(); await page.getByText('Kettlebell basics').first().waitFor(); const s = await saved(p, 'settings'); assert.deepEqual([s.coach, s.logging, s.onboarded, s.equipment], ['max', 'tap', true, ['db', 'bench', 'kb']]);
   await page.reload(); await page.getByRole('heading', { name: 'Workouts', exact: true }).waitFor();
 });
 
@@ -29,7 +29,7 @@ run('build, superset, reorder, swap for today, share and paste', async (p, page)
   await page.getByLabel('Edit workout').click(); await page.getByText('Zottman curl').click(); await btn(page, 'Remove exercise').click(); await btn(page, 'Just for today').click(); await page.getByText('Changed for today only').waitFor(); assert.equal((await saved(p, 'workouts'))[0].blocks.length, 2); await btn(page, 'Undo changes').click();
   await page.evaluate(() => { navigator.share = undefined; }); await page.getByLabel('Share workout').click(); await page.getByText('Link copied').waitFor(); const link = await page.evaluate(() => navigator.clipboard.readText()); assert.match(link, /#\/get\//);
   await page.goto('about:blank'); await page.goto(link); await page.getByRole('heading', { name: 'My day' }).waitFor(); await btn(page, 'Add to my workouts').click(); await page.getByText('Start workout').waitFor(); assert.equal((await saved(p, 'workouts')).length, 2);
-  await page.goto(p.site.url + '#/'); await page.getByLabel('Add a workout').click(); await page.getByText('Paste text or a link').click(); await btn(page, 'Paste from clipboard').click(); await btn(page, 'Add workout').click(); await page.getByText('Start workout').waitFor(); assert.equal((await saved(p, 'workouts')).length, 3);
+  await page.goto(p.site.url + '#/workouts'); await btn(page, 'New').click(); await page.getByText('Paste text or a link').click(); await btn(page, 'Paste from clipboard').click(); await btn(page, 'Add workout').click(); await page.getByText('Start workout').waitFor(); assert.equal((await saved(p, 'workouts')).length, 3);
   await page.goto(p.site.url + '#/get/garbage'); await page.getByText('This link is broken').waitFor();
 });
 
@@ -41,7 +41,7 @@ run('backup and restore', async (p, page) => {
 
 run('history: chart, edit, delete', async (p, page) => {
   await seed(p, tap); await page.goto(p.site.url + '#/ex/Goblet%20squat'); await page.locator('.chart svg').focus(); await page.keyboard.press('ArrowLeft'); assert.match(await page.textContent('.chart .tip'), /50 × 10/);
-  await page.goto(p.site.url + '#/log/h7'); await page.getByLabel('Delete session').click(); await btn(page, 'Delete').click(); await page.getByRole('heading', { name: 'History' }).waitFor(); assert.equal((await saved(p, 'sessions')).length, 7);
+  await page.goto(p.site.url + '#/log/h7'); await page.getByLabel('Delete session').click(); await btn(page, 'Delete').click(); await page.getByRole('heading', { name: 'Workouts', exact: true }).waitFor(); assert.equal((await saved(p, 'sessions')).length, 7);
 });
 
 run('swap mid-workout, keep it afterwards', async (p, page) => {
@@ -58,7 +58,7 @@ run('rest: change one, change all, change it mid-workout', async (p, page) => {
   await set(/Rest between sets/, '1 min', true); assert.deepEqual(await rests(), [[60, null], [60, null, null]]);
   await btn(page, 'Start workout').click(); await page.waitForSelector('.live.work', { timeout: 30000 }); await btn(page, 'Done').click(); await page.locator('.restbtn').click(); await btn(page, '3 min').click(); await btn(page, 'Save rest').click(); await page.waitForTimeout(200);
   assert.match(await page.textContent('.live .huge'), /2:5\d|3:00/); assert.equal((await rests())[0][0], 180); const a = await saved(p, 'active'); assert.deepEqual(a.steps.map(x => x.rest), [180, 180, 10, 60, 10, 60]);
-  await page.goto('about:blank'); await seed(p, { settings: tap.settings }); await page.locator('.list a').first().click(); await page.locator('.restrow').first().click(); await btn(page, '3 min').click(); await btn(page, 'Save rest').click(); await page.getByText('Saved to your workouts').waitFor(); assert.equal((await saved(p, 'workouts')).length, 1);
+  await page.goto('about:blank'); await seed(p, { settings: tap.settings }); await btn(page, 'Saved').click(); await page.locator('.list a').first().click(); await page.locator('.restrow').first().click(); await btn(page, '3 min').click(); await btn(page, 'Save rest').click(); await page.getByText('Saved to your workouts').waitFor(); assert.equal((await saved(p, 'workouts')).length, 1);
 });
 
 run('it is clear which set is being logged', async (p, page) => {
@@ -79,7 +79,7 @@ run('warm-ups and a note, from the editor to the finish', async (p, page) => {
 });
 
 run('paste with typos: corrected, shown, and yours can be kept', async (p, page) => {
-  await seed(p, { settings: tap.settings }); await page.getByLabel('Add a workout').click(); await page.getByText('Paste text or a link').click(); await page.getByLabel('Workout text').fill('Push\nbnech press 3x8 - 50\nincline dumbel press 3x10');
+  await seed(p, { settings: tap.settings }); await page.goto(p.site.url + '#/workouts'); await btn(page, 'New').click(); await page.getByText('Paste text or a link').click(); await page.getByLabel('Workout text').fill('Push\nbnech press 3x8 - 50\nincline dumbel press 3x10');
   await page.getByText('Corrected from “Bnech press”').waitFor(); await page.getByRole('button', { name: 'Keep mine: Incline dumbel press' }).click(); await btn(page, 'Add workout').click(); await page.getByText('Start workout').waitFor();
   assert.deepEqual((await saved(p, 'workouts'))[0].blocks.map(b => b.items[0]), [{ name: 'Dumbbell bench press', kind: 'reps', target: 8, weight: 50 }, { name: 'Incline dumbel press', kind: 'reps', target: 10 }]);
 });
@@ -94,14 +94,14 @@ run('panels: Done keeps changes, the X drops them', async (p, page) => {
 
 run('calendar shows every past workout', async (p, page) => {
   const old = { ...history(1)[0], id: 'old', start: new Date(2023, 4, 9, 18).getTime(), end: new Date(2023, 4, 9, 19).getTime() }; await seed(p, { ...tap, sessions: [old, ...history()] });
-  await page.goto(p.site.url + '#/history'); await btn(page, 'Calendar').click(); while (await btn(page, 'Show earlier months').count()) await btn(page, 'Show earlier months').click();
+  await page.goto(p.site.url + '#/calendar'); while (await btn(page, 'Show earlier months').count()) await btn(page, 'Show earlier months').click();
   await page.getByRole('button', { name: 'May 9: Garage day' }).click(); await page.locator('.sheet').getByRole('link', { name: /Garage day/ }).click(); await page.getByRole('heading', { name: 'Garage day' }).waitFor(); assert.match(page.url(), /log\/old/);
 });
 
 for (const [scheme, width, height] of [['light', 393, 852], ['dark', 320, 568]]) run(`every screen is accessible and fits, ${scheme} ${width}px`, async (p, page) => {
   await seed(p, tap); const axe = fs.readFileSync(new URL('../../node_modules/axe-core/axe.min.js', import.meta.url), 'utf8');
   const check = async n => { await page.waitForTimeout(350); await page.evaluate(axe); const r = await page.evaluate(() => axe.run(document, { rules: { region: { enabled: false } } })); assert.deepEqual(r.violations.map(v => `${n}: ${v.id} ${v.nodes.map(x => x.target + ' ' + (x.any[0]?.message || '')).slice(0, 3)}`), []); const o = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert.ok(o <= 0, `${n} is ${o}px too wide`); const small = await page.evaluate(() => [...document.querySelectorAll('button,a')].filter(b => { const r = b.getBoundingClientRect(); return r.width && (r.height < 44 || r.width < (b.matches('.day') ? 34 : 44)); }).map(b => b.textContent || b.ariaLabel)); assert.deepEqual(small, [], `${n}: small targets`); };
-  for (const h of ['#/', '#/w/w1', '#/edit/w1', '#/new', '#/history', '#/log/h7', '#/ex/Goblet%20squat', '#/settings']) { await page.goto(p.site.url + h); await check(h); }
-  await page.goto(p.site.url + '#/history'); await btn(page, 'Calendar').click(); await check('calendar');
+  for (const h of ['#/', '#/workouts', '#/w/w1', '#/edit/w1', '#/new', '#/history', '#/log/h7', '#/ex/Goblet%20squat', '#/settings']) { await page.goto(p.site.url + h); await check(h); }
+  await page.goto(p.site.url + '#/calendar'); await check('calendar');
   await page.goto(p.site.url + '#/edit/w1'); await btn(page, 'Color and icon').click(); await check('look'); await btn(page, 'Done').click(); await page.getByText('Goblet squat', { exact: true }).click(); await btn(page, 'Add warm-up set').click(); await check('item'); await page.goto(p.site.url + '#/'); await btn(page, 'Start').click(); await page.waitForSelector('.live .huge'); await check('ready'); await page.waitForSelector('.live.work', { timeout: 30000 }); await check('work'); await btn(page, 'Done').click(); await check('rest'); await page.locator('.restbtn').click(); await check('rest sheet'); await page.getByLabel('Close').click(); await btn(page, 'Start set').click(); await page.waitForSelector('.live.work'); await check('work 2'); await btn(page, 'Done').click(); await check('rest 2'); const fits = await page.evaluate(() => { const b = document.querySelector('.acts').getBoundingClientRect(); return b.bottom <= innerHeight + 1; }); assert.ok(fits, 'the main button is off screen'); await page.getByLabel('Workout plan').click(); await check('plan'); await btn(page, 'End workout').click(); await page.locator('.sheet .btn.go').click(); await page.locator('.finish').waitFor(); await page.waitForTimeout(400); await check('finish');
 }, { context: { colorScheme: scheme, viewport: { width, height } } });

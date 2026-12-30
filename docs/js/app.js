@@ -12,9 +12,10 @@ import { ExerciseNote, Editor, Paste, RestSheet, RestRow, restLabel, ALL_REST } 
 import { Chart } from './chart.js';
 import { Calendar } from './calendar.js';
 import { Tile, Glyph, lookOf } from './look.js';
-import { Meals, Entry, AddFood, Goals, Trends } from './meals.js';
+import { Meals, FoodPast, Entry, AddFood, Goals, Trends } from './meals.js';
 import { Saved, MealView, MealEdit, GetMeal } from './saved.js';
-import { FoodDays, scoreOn } from './food-history.js';
+import { scoreOn, gradeOn, goalsFor } from './food-history.js';
+import { UPDATED } from './version.js';
 import { Schedule, PickDay, find, planOn, planned } from './schedule-ui.js';
 import { nextAfter, swapWorkout, dayName } from './schedule.js';
 import { dayKey, dayStart } from './nutrition.js';
@@ -30,7 +31,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const mins = w => `${estimateMinutes(w, db.settings.setup)} min`;
 const gear = w => equipmentOf(w).map(e => EQUIP_LABEL[e].toLowerCase()).join(', ') || 'no equipment';
 
-const Tabs = ({ at }) => html`<nav class="tabs"><div>${[['', 'Workouts', 'dumb'], ['meals', 'Food', 'fork'], ['history', 'History', 'chart'], ['settings', 'Settings', 'gear']].map(([p, t, i]) => html`<a href=${`#/${p}`} aria-current=${at === p ? 'page' : null}><${Icon} n=${i} />${t}</a>`)}</div></nav>`;
+const Tabs = ({ at }) => html`<nav class="tabs"><div>${[['', 'Workouts', 'dumb'], ['meals', 'Food', 'fork'], ['calendar', 'Calendar', 'cal'], ['settings', 'Settings', 'gear']].map(([p, t, i]) => html`<a href=${`#/${p}`} aria-current=${at === p ? 'page' : null}><${Icon} n=${i} />${t}</a>`)}</div></nav>`;
 const Up = ({ to, children }) => html`<div class="bar"><${IconBtn} n="back" label="Back" onClick=${() => go(to)} /><div>${children}</div></div>`;
 
 /** The orange card on a day the schedule covers. */
@@ -44,22 +45,23 @@ function TodayCard({ onChange }) {
     html`<div class="two"><a class="btn" style="color:inherit;text-decoration:none" href=${`#/w/${w.id}`}>See plan</a><button class="btn go" onClick=${() => { start({ workout: today.get(w.id) || w }); today.delete(w.id); }}><${Icon} n="play" />Start</button></div><button class="btn plain" onClick=${onChange}>Change today</button>`);
 }
 
-function Home() {
-  const [add, setAdd] = useState(null), scheduled = planned();
+const WorkTabs = ({ at }) => html`<${Seg} label="Show" value=${at} onChange=${v => go(v)} options=${[['/', 'Today'], ['/workouts', 'Saved'], ['/history', 'History']]} />`;
+function Home({ saved }) {
+  const [add, setAdd] = useState(null), scheduled = planned(), last = [...db.sessions].sort((a, b) => b.start - a.start)[0];
   const a = db.active, mine = db.workouts, starters = STARTERS.filter(fits);
   // Your own workouts come round in turn: the one you did longest ago is next
   const pool = mine.length ? mine : starters.filter(w => lastDone(w.id));
   const next = pool.length ? [...pool].sort((x, y) => lastDone(x.id) - lastDone(y.id))[0] : starters[0];
   const Row = w => html`<li><a class="row" href=${`#/w/${w.id}`}><${Tile} of=${w} /><span class="t"><b>${w.name}</b><span class="s">${mins(w)} · ${lastDone(w.id) ? when(lastDone(w.id)) : gear(w)}</span></span><${Icon} n="right" /></a></li>`;
-  return html`<main class="page"><div class="head"><h1>Workouts</h1><${IconBtn} n="plus" label="Add a workout" onClick=${() => setAdd('menu')} /></div>
-    <div class="week" role="img" aria-label=${`${week(db.sessions).filter(d => d.done).length} workout days this week`}>${week(db.sessions).map(d => { const w = scheduled && !d.done && d.t >= dayStart(dayKey(Date.now())) && planOn(dayKey(d.t)).workout, l = d.done ? lookOf(d.done) : w ? lookOf(w) : null; return html`<div class=${`${d.done ? 'on' : ''} ${d.today ? 'now' : ''}`}><i class=${l ? `c${l.color} ${w ? 'plan' : ''}` : ''}>${l && html`<${Glyph} n=${l.icon} />`}</i>${d.label}</div>`; })}</div>
+  return html`<main class="page">${saved ? html`<div class="head"><h1>Workouts</h1><button class="btn newbtn" onClick=${() => setAdd('menu')}><${Icon} n="plus" />New</button></div>` : html`<h1>Workouts</h1>`}<${WorkTabs} at=${saved ? '/workouts' : '/'} />
+    ${saved ? html`<section class="sec"><h2>Your workouts</h2>${mine.length ? html`<ul class="list">${mine.map(Row)}</ul>` : html`<div class="note"><p>Paste a workout from your notes, or build one.</p><div class="two"><button class="btn" onClick=${() => setAdd('paste')}>Paste</button><button class="btn" onClick=${() => go('/new')}>Build</button></div></div>`}</section>
+    ${starters.length ? html`<section class="sec"><h2>Starter workouts</h2><ul class="list">${starters.map(Row)}</ul></section>` : null}` : html`<div class="week" role="img" aria-label=${`${week(db.sessions).filter(d => d.done).length} workout days this week`}>${week(db.sessions).map(d => { const w = scheduled && !d.done && d.t >= dayStart(dayKey(Date.now())) && planOn(dayKey(d.t)).workout, l = d.done ? lookOf(d.done) : w ? lookOf(w) : null; return html`<div class=${`${d.done ? 'on' : ''} ${d.today ? 'now' : ''}`}><i class=${l ? `c${l.color} ${w ? 'plan' : ''}` : ''}>${l && html`<${Glyph} n=${l.icon} />`}</i>${d.label}</div>`; })}</div>
     ${a ? html`<section class="next"><${Glyph} n=${lookOf({ workoutId: a.workoutId, name: a.name, sets: a.steps }).icon} /><div><p>In progress</p><h2>${a.name}</h2><p>${a.logs.length} of ${a.steps.length} sets done</p></div><button class="btn go xl" onClick=${() => start({ saved: a })}><${Icon} n="play" />Pick up where you left off</button>
         <button class="btn plain" onClick=${() => finishActive(a)}>${a.logs.length ? 'End and save it' : 'Discard it'}</button></section>`
       : scheduled ? html`<${TodayCard} onChange=${() => setAdd('today')} />` : next && html`<section class="next"><${Glyph} n=${lookOf(next).icon} /><div><p>${lastDone(next.id) ? `Next up · last done ${soon(lastDone(next.id))}` : db.sessions.length ? 'Next up' : 'Start here'}</p><h2>${next.name}</h2><p>${mins(next)} · ${plural(next.blocks.flatMap(b => b.items).length, 'exercise')} · ${gear(next)}</p></div>
         <div class="two"><a class="btn" style="color:inherit;text-decoration:none" href=${`#/w/${next.id}`}>See plan</a><button class="btn go" onClick=${() => start({ workout: next })}><${Icon} n="play" />Start</button></div></section>`}
     <a class="note row" href="#/schedule"><${Icon} n="cal" /><span class="t"><b>${scheduled ? 'Weekly schedule' : 'Plan your week'}</b><span class="s">${scheduled ? `${plural(db.plan.days.filter(id => id && find(id)).length, 'workout')} a week` : 'Pick which workout goes on which day'}</span></span><${Icon} n="right" /></a>
-    <section class="sec"><h2>Your workouts</h2>${mine.length ? html`<ul class="list">${mine.map(Row)}</ul>` : html`<div class="note"><p>Paste a workout from your notes, or build one.</p><div class="two"><button class="btn" onClick=${() => setAdd('paste')}>Paste</button><button class="btn" onClick=${() => go('/new')}>Build</button></div></div>`}</section>
-    ${starters.length ? html`<section class="sec"><h2>Starter workouts</h2><ul class="list">${starters.map(Row)}</ul></section>` : null}
+    ${last ? html`<section class="sec"><h2>Last workout</h2><ul class="list"><li><a class="row" href=${`#/log/${last.id}`}><${Tile} of=${last} /><span class="t"><b>${last.name}</b><span class="s">${when(last.start)} · ${plural(working(last.sets).length, 'set')}</span></span><${Icon} n="right" /></a></li></ul></section>` : !mine.length ? html`<div class="note"><p>Have your own workout? Paste it from your notes, or build it.</p><div class="two"><button class="btn" onClick=${() => setAdd('paste')}>Paste</button><button class="btn" onClick=${() => go('/new')}>Build</button></div></div>` : null}`}
     </main><${Tabs} at="" />
     ${add === 'menu' && html`<${Sheet} title="Add a workout" onClose=${() => setAdd(null)}><button class="btn go" onClick=${() => setAdd('paste')}>Paste text or a link</button><button class="btn" onClick=${() => go('/new')}>Build it step by step</button></${Sheet}>`}
     ${add === 'today' && html`<${PickDay} date=${dayKey(Date.now())} onClose=${() => setAdd(null)} />`}
@@ -93,7 +95,7 @@ function WorkoutView({ id }) {
     ${rest && html`<${RestSheet} title=${rest.name} value=${rest.secs} option=${ALL_REST} onClose=${() => setRest(null)} onSave=${saveRest} />`}
     ${menu === 'm' && html`<${Sheet} title=${w.name} onClose=${() => setMenu(null)}><button class="btn" onClick=${() => { putWorkout({ ...structuredClone(base), color: undefined, id: uid(), name: `${base.name} copy`.slice(0, 60) }); setMenu(null); go('/'); toast('Copied'); }}>Make a copy</button>
       <button class="btn" onClick=${async () => { toast(await copy(toText(base)) ? 'Copied as text' : 'Could not copy'); setMenu(null); }}>Copy as text</button><button class="btn bad" onClick=${() => setMenu('d')}>Delete workout</button></${Sheet}>`}
-    ${menu === 'd' && html`<${Sheet} title="Delete ${w.name}?" onClose=${() => setMenu(null)}><p>Your past sessions stay in History.</p><button class="btn bad" onClick=${() => { removeWorkout(id); go('/'); toast('Deleted'); }}>Delete</button><button class="btn" onClick=${() => setMenu(null)}>Keep it</button></${Sheet}>`}`;
+    ${menu === 'd' && html`<${Sheet} title="Delete ${w.name}?" onClose=${() => setMenu(null)}><p>Your past sessions stay in your history.</p><button class="btn bad" onClick=${() => { removeWorkout(id); go('/'); toast('Deleted'); }}>Delete</button><button class="btn" onClick=${() => setMenu(null)}>Keep it</button></${Sheet}>`}`;
 }
 
 function EditView({ id }) {
@@ -120,20 +122,18 @@ function GetView({ code }) {
 }
 
 function History() {
-  const [kind, setKind] = useState(sessionStorage.getItem('hkind') || (db.sessions.length || !db.eaten.length ? 'work' : 'food')), [seen, setTab] = useState(sessionStorage.getItem('htab') || 'log'), food = kind === 'food', tab = food && seen === 'ex' ? 'log' : seen;
-  const swap = v => { sessionStorage.setItem('hkind', v); setKind(v); };
-  const pick = t => { sessionStorage.setItem('htab', t); setTab(t); };
-  const ss = [...db.sessions].sort((a, b) => b.start - a.start);
-  const [n, setN] = useState(30);
-  return html`<main class="page"><h1>History</h1><${Seg} label="History of" value=${kind} onChange=${swap} options=${[['work', 'Workouts'], ['food', 'Food']]} />
-    <div class=${`chips ${food ? 'twoup' : 'three'}`} role="group" aria-label="Show">${(food ? [['log', 'Days'], ['cal', 'Calendar']] : [['log', 'List'], ['cal', 'Calendar'], ['ex', 'Exercises']]).map(([v, t]) => html`<button aria-pressed=${v === tab} onClick=${() => pick(v)}>${t}</button>`)}</div>
-    ${food && tab === 'log' ? html`<${FoodDays} />` : !ss.length && !(tab === 'cal' && (db.eaten.length || planned())) ? html`<div class="note"><p>Finish a workout and it shows up here, with your records and progress.</p></div>`
-      : tab === 'cal' ? html`<${Calendar} sessions=${ss} eaten=${db.eaten} scoreOn=${db.goals ? scoreOn : null} entry=${Entry} planOn=${planned() ? planOn : null} picker=${PickDay} />`
-      : tab === 'log' ? html`<ul class="list">${ss.slice(0, n).map(s => html`<li><a class="row" href=${`#/log/${s.id}`}><${Tile} of=${s} /><span class="t"><b>${s.name}</b><span class="s">${when(s.start)} · ${working(s.sets).length} ${working(s.sets).length === 1 ? 'set' : 'sets'} · ${Math.max(1, Math.round((s.end - s.start) / 60000))} min</span></span>${s.sets.some(x => x.pr) && html`<span class="rec"><${Icon} n="star" />${s.sets.filter(x => x.pr).length}</span>`}<${Icon} n="right" /></a></li>`)}</ul>${ss.length > n && html`<button class="btn" onClick=${() => setN(n + 30)}>Show more</button>`}`
-      : html`<ul class="list">${exerciseList(db.sessions).map(e => { const b = bests(db.sessions, e.name); return html`<li><a class="row" href=${`#/ex/${encodeURIComponent(e.name)}`}><span class="t"><b>${e.name}</b><span class="s">${when(e.last)} · ${e.sessions} ${e.sessions === 1 ? 'session' : 'sessions'}</span></span><span class="val num">${b.weight ? `${fmtW(b.weight)} lb` : b.secs ? fmtSecs(b.secs) : `${b.reps} reps`}</span><${Icon} n="right" /></a></li>`; })}</ul>`}
-    </main><${Tabs} at="history" />`;
+  const [tab, setTab] = useState(sessionStorage.getItem('htab') === 'ex' ? 'ex' : 'log'), [n, setN] = useState(30);
+  const pick = t => { sessionStorage.setItem('htab', t); setTab(t); }, ss = [...db.sessions].sort((a, b) => b.start - a.start);
+  return html`<main class="page"><h1>Workouts</h1><${WorkTabs} at="/history" />
+    ${!ss.length ? html`<div class="note"><p>Finish a workout and it shows up here, with your records and progress.</p></div>` : html`<div class="chips twoup" role="group" aria-label="Show">${[['log', 'Workouts'], ['ex', 'Exercises']].map(([v, t]) => html`<button aria-pressed=${v === tab} onClick=${() => pick(v)}>${t}</button>`)}</div>
+    ${tab === 'log' ? html`<ul class="list">${ss.slice(0, n).map(s => html`<li><a class="row" href=${`#/log/${s.id}`}><${Tile} of=${s} /><span class="t"><b>${s.name}</b><span class="s">${when(s.start)} · ${working(s.sets).length} ${working(s.sets).length === 1 ? 'set' : 'sets'} · ${Math.max(1, Math.round((s.end - s.start) / 60000))} min</span></span>${s.sets.some(x => x.pr) && html`<span class="rec"><${Icon} n="star" />${s.sets.filter(x => x.pr).length}</span>`}<${Icon} n="right" /></a></li>`)}</ul>${ss.length > n && html`<button class="btn" onClick=${() => setN(n + 30)}>Show more</button>`}`
+      : html`<ul class="list">${exerciseList(db.sessions).map(e => { const b = bests(db.sessions, e.name); return html`<li><a class="row" href=${`#/ex/${encodeURIComponent(e.name)}`}><span class="t"><b>${e.name}</b><span class="s">${when(e.last)} · ${e.sessions} ${e.sessions === 1 ? 'session' : 'sessions'}</span></span><span class="val num">${b.weight ? `${fmtW(b.weight)} lb` : b.secs ? fmtSecs(b.secs) : `${b.reps} reps`}</span><${Icon} n="right" /></a></li>`; })}</ul>`}`}
+    </main><${Tabs} at="" />`;
 }
-
+/** Workouts and food together, month by month. */
+function Both() {
+  return html`<main class="page"><h1>Calendar</h1>${!db.sessions.length && !db.eaten.length && !planned() ? html`<div class="note"><p>Your workouts and food show up here, day by day.</p></div>` : html`<${Calendar} sessions=${db.sessions} eaten=${db.eaten} scoreOn=${db.goals ? scoreOn : null} gradeOn=${db.goals ? gradeOn : null} goalsFor=${goalsFor} entry=${Entry} planOn=${planned() ? planOn : null} picker=${PickDay} />`}</main><${Tabs} at="calendar" />`;
+}
 function LogView({ id }) {
   const s = db.sessions.find(x => x.id === id), [del, setDel] = useState(false);
   if (!s) return html`<${Missing} to="/history" />`;
@@ -185,7 +185,7 @@ function Settings() {
       <div class="two"><${Stepper} label="Get-ready seconds" value=${s.setup} step=${5} min=${5} max=${120} onChange=${v => setting('setup', v)} /><${Stepper} label="Weight step, lb" decimal value=${s.inc} step=${s.inc < 5 ? 0.5 : 2.5} min=${1} max=${25} onChange=${v => setting('inc', v)} /></div></section>
     <section class="sec"><h2>Your equipment</h2><${Equipment} /></section>
     <section class="sec"><h2>Your data</h2><p class="soft">Your workouts and meals stay on this phone. Save a backup now and then, in case you lose it or get a new one.${s.lastBackup ? ` Last backup: ${soon(s.lastBackup)}.` : ''}</p><div class="two"><button class="btn" onClick=${saveBackup}>Save backup</button><label class="btn" style="cursor:pointer">Restore<input type="file" accept=".json,application/json" hidden onChange=${load} /></label></div></section>
-    <section class="sec"><h2>Something off?</h2><a class="btn" style="color:inherit;text-decoration:none" href="check.html">Run the voice check</a></section>
+    <section class="sec"><h2>Something off?</h2><a class="btn" style="color:inherit;text-decoration:none" href="check.html">Run the voice check</a><p class="soft small">This version is from ${UPDATED}.</p></section>
     </main><${Tabs} at="settings" />`;
 }
 
@@ -202,6 +202,7 @@ function Welcome() {
     <div class="dock"><button class="btn go xl" onClick=${() => { setting('onboarded', true); scrollTo(0, 0); }}>Let's go</button></div></main>`;
 }
 
+const SavedWorkouts = () => html`<${Home} saved />`;
 const Missing = ({ to = '/' }) => html`<main class="page sub"><${Up} to=${to} /><h1>Not here any more</h1><button class="btn" onClick=${() => go(to)}>Go back</button></main>`;
 
 function App() {
@@ -215,9 +216,9 @@ function App() {
   if (cooking && db.cook) return html`<${CookScreen} /><${Toaster} />`;
   const [, a, b] = path.match(/^\/([a-z]*)\/?(.*)$/) || [, '', ''];
   let arg = b; try { arg = decodeURIComponent(b); } catch {}
-  const V = { '': Home, history: History, settings: Settings, new: EditView, cook: CookPlan, build: MealEdit, schedule: Schedule, goals: Goals, trends: Trends };
-  const page = a === 'getmeal' ? html`<${GetMeal} code=${b} phone=${isPhone && !standalone()} />` : a === 'get' ? html`<${GetView} code=${b} />` : !db.settings.onboarded ? html`<${Welcome} />` : a === 'w' ? html`<${WorkoutView} key=${arg} id=${arg} />` : a === 'edit' ? html`<${EditView} key=${arg} id=${arg} />` : a === 'log' ? html`<${LogView} id=${arg} />` : a === 'meals' ? html`<${Meals} key=${arg} day=${arg} /><${Tabs} at="meals" />` : a === 'add' ? html`<${AddFood} key=${arg} day=${arg} />` : a === 'saved' || a === 'foods' ? html`<${Saved} /><${Tabs} at="meals" />` : a === 'build' && b ? html`<${MealEdit} key=${arg} id=${arg} />` : a === 'meal' ? html`<${MealView} key=${arg} id=${arg} />` : a === 'ex' ? html`<${ExerciseView} name=${arg} />` : V[a] ? h(V[a], { key: a }) : html`<${Missing} />`;
-  return html`${page}${fresh && !a && html`<div class="toast" style="bottom:auto;top:calc(12px + var(--top));padding:6px 6px 6px 18px;display:flex;align-items:center;justify-content:space-between">A new version is ready<button style="min-height:44px;padding:0 16px;color:inherit;font-weight:700;text-decoration:underline" onClick=${() => fresh.postMessage('now')}>Update</button></div>`}<${Toaster} />`;
+  const V = { '': Home, workouts: SavedWorkouts, history: History, calendar: Both, settings: Settings, new: EditView, cook: CookPlan, build: MealEdit, schedule: Schedule, goals: Goals, trends: Trends };
+  const page = a === 'getmeal' ? html`<${GetMeal} code=${b} phone=${isPhone && !standalone()} />` : a === 'get' ? html`<${GetView} code=${b} />` : !db.settings.onboarded ? html`<${Welcome} />` : a === 'w' ? html`<${WorkoutView} key=${arg} id=${arg} />` : a === 'edit' ? html`<${EditView} key=${arg} id=${arg} />` : a === 'log' ? html`<${LogView} id=${arg} />` : a === 'meals' ? html`<${Meals} key=${arg} day=${arg} /><${Tabs} at="meals" />` : a === 'add' ? html`<${AddFood} key=${arg} day=${arg} />` : a === 'days' ? html`<${FoodPast} /><${Tabs} at="meals" />` : a === 'saved' || a === 'foods' ? html`<${Saved} /><${Tabs} at="meals" />` : a === 'build' && b ? html`<${MealEdit} key=${arg} id=${arg} />` : a === 'meal' ? html`<${MealView} key=${arg} id=${arg} />` : a === 'ex' ? html`<${ExerciseView} name=${arg} />` : V[a] ? h(V[a], { key: a }) : html`<${Missing} />`;
+  return html`${page}${fresh && ['', 'meals', 'saved', 'workouts', 'history', 'days', 'calendar', 'settings'].includes(a) && html`<div class="toast" style="bottom:auto;top:calc(12px + var(--top));padding:6px 6px 6px 18px;display:flex;align-items:center;justify-content:space-between">A new version is ready<button style="min-height:44px;padding:0 16px;color:inherit;font-weight:700;text-decoration:underline" onClick=${() => fresh.postMessage('now')}>Update</button></div>`}<${Toaster} />`;
 }
 
 onSaveError(() => toast("Your phone wouldn't save that. Free up some space, then try again."));
@@ -227,7 +228,12 @@ if ('serviceWorker' in navigator) addEventListener('load', async () => {
   try {
     const had = !!navigator.serviceWorker.controller;
     const r = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
-    const offer = w => w && navigator.serviceWorker.controller && window.__update?.(w);
+    // A new version goes in by itself when nothing is under way: right after opening, or once the app is put away
+    let ready = null, touched = false; const main = /^#?\/?(meals|saved|workouts|history|days|calendar|settings)?$/;
+    const swap = () => { if (ready && !run.stage && !kit.stage && main.test(location.hash) && !document.querySelector('.sheet') && (document.hidden || !touched)) ready.postMessage('now'); };
+    addEventListener('pointerdown', () => { touched = true; }, true);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) touched = false; swap(); });
+    const offer = w => { if (!w || !navigator.serviceWorker.controller) return; ready = w; window.__update?.(w); swap(); };
     offer(r.waiting);
     r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => w.state === 'installed' && offer(w)); });
     let once; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !once) { once = true; location.reload(); } });

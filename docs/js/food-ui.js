@@ -16,18 +16,25 @@ export function recentFoods(max = 30) {
 }
 const stepFor = m => m.unit === 'g' ? 10 : m.unit === 'each' || m.per <= 20 ? 1 : 0.5;
 
-const SayField = ({ value, onChange }) => html`<label class="field">What you'll call it while cooking<input class="text" maxlength="40" placeholder="Like “greek yogurt”" value=${value} onInput=${e => onChange(e.target.value)} /></label><p class="soft small">Use everyday words. Brand names are hard for it to hear.</p>`;
-/** A food's spoken name, filled in with a guess when the food is new. */
-function useSay(food, guess) {
-  const [say, setSay] = useState(food.say ?? (guess ? sayFor(food.name) : '')), typed = useRef(false);
-  useEffect(() => { if (guess && !food.say) loadFoods().then(() => { if (!typed.current) setSay(sayFor(food.name)); }).catch(() => {}); }, []);
-  return [say, v => { typed.current = true; setSay(v); }];
+const SayField = ({ value, onChange }) => html`<label class="field">Nickname to say while cooking<input class="text" maxlength="40" placeholder="Like “greek yogurt”" value=${value} onInput=${e => onChange(e.target.value)} /></label><p class="soft small">Use everyday words. Brand names are hard for it to hear.</p>`;
+const savedFood = f => db.foods.find(x => x.key === f.key);
+/** A food's nickname: the saved one, or a guess for a food without one. Gives [text, set, whether it was changed by hand]. */
+function useSay(food) {
+  const own = savedFood(food), [say, setSay] = useState(own?.say ?? food.say ?? (own ? '' : sayFor(food.name))), typed = useRef(false);
+  useEffect(() => { if (!own && !food.say) loadFoods().then(() => { if (!typed.current) setSay(sayFor(food.name)); }).catch(() => {}); }, []);
+  return [say, v => { typed.current = true; setSay(v); }, typed];
 }
 const withSay = (food, say) => { const f = keepFood(food); return say.trim() ? { ...f, say: say.trim() } : f; };
+/** Remember a nickname typed by hand. The food is saved along with it. True when something changed. */
+async function nickname(food, say) {
+  const own = savedFood(food); if ((own?.say || '') === say.trim() && (own || !say.trim())) return false;
+  await putFood(withSay(own || food, say)); return true;
+}
 
-/** naming: also ask what to call the food out loud. onSave and onLater then get that name. children: extra rows. */
-export function AmountSheet({ food, item, verb = 'Add', onSave, onClose, onDelete, onLater, kept, naming, children }) {
-  const [say, setSay] = useSay(food, naming);
+/** onSave(item, nickname, whether the nickname is new). onLater(nickname) saves the food without using it. children: extra rows. */
+export function AmountSheet({ food, item, verb = 'Add', onSave, onClose, onDelete, onLater, kept, children }) {
+  const [say, setSay, typed] = useSay(food);
+  const done = async () => { if (!(amount > 0)) return toast('Enter an amount first'); const fresh = typed.current && await nickname(food, say); onSave(it, say, fresh); };
   const ms = measures(food), before = item || db.eaten.findLast(x => x.food?.key === food.key);
   const first = before && (ms.find(m => m.unit === before.unit) || (before.grams && before.amount ? { unit: before.unit, label: before.unit, per: before.grams / before.amount } : null));
   const [unit, setUnit] = useState((first || ms[0]).unit), all = first && !ms.includes(first) ? [first, ...ms] : ms, m = all.find(x => x.unit === unit);
@@ -39,11 +46,11 @@ export function AmountSheet({ food, item, verb = 'Add', onSave, onClose, onDelet
     <${Stepper} label=${`Amount, ${m.label}`} name="Amount" decimal step=${stepFor(m)} min=${0} max=${5000} value=${amount} onChange=${setAmount} />
     ${all.length > 1 && html`<div class="chips" role="group" aria-label="Measure in">${all.map(x => html`<button aria-pressed=${x.unit === unit} onClick=${() => swap(x.unit)}>${x.label}</button>`)}</div>`}
     <${Macros} m=${it} />
-    ${naming && html`<${SayField} value=${say} onChange=${setSay} />`}${children}
+    <${SayField} value=${say} onChange=${setSay} />${children}
     ${onLater && html`<button class="btn" onClick=${() => onLater(say)}><${Icon} n="star" />Just save it</button>`}
     ${kept && html`<p class="soft small">This is one of your saved foods.</p>`}
     ${onDelete && html`<button class="btn plain bad" onClick=${onDelete}>Delete</button>`}
-    <${SaveBar} onClick=${() => amount > 0 ? onSave(it, say) : toast('Enter an amount first')}>${verb}</${SaveBar}></${Sheet}>`;
+    <${SaveBar} onClick=${done}>${verb}</${SaveBar}></${Sheet}>`;
 }
 
 /** Your own food, from its label. */
@@ -65,27 +72,22 @@ export function CustomFood({ barcode, name = '', edit, onSave, onDish, onClose }
     ${F({ id: 'name', label: 'Name', text: true })}
     ${F({ id: 'g', label: 'Serving size in grams (optional)', hint: 'Needed to log it by weight' })}
     <div class="two">${F({ id: 'kcal', label: 'Calories' })}${F({ id: 'p', label: 'Protein, g' })}${F({ id: 'c', label: 'Carbs, g' })}${F({ id: 'f', label: 'Fat, g' })}</div>
-    ${F({ id: 'say', label: "What you'll call it while cooking (optional)", text: true, hint: 'Like “the red sauce”' })}
+    ${F({ id: 'say', label: "Nickname to say while cooking (optional)", text: true, hint: 'Like “the red sauce”' })}
     ${onDish && html`<button class="btn" onClick=${() => save(onSave)}><${Icon} n="star" />Just save it</button>`}
     <${SaveBar} onClick=${() => save(onDish || onSave)}>${onDish ? 'Add to this dish' : 'Save food'}</${SaveBar}></${Sheet}>`;
 }
 
+/** Save a food with its nickname, without logging it. */
+export async function keepSay(food, say, quiet) { await putFood(withSay(food, say)); if (!quiet) toast('Saved to your foods'); }
 export const inBank = f => db.foods.some(x => x.key === f.key);
-/** Everyday foods are already heard by their own name, so they need no questions. */
-const everyday = f => f.key[0] === 'c';
-/** Save a food without logging it. ask(food) opens SaveFood when it could use a short name. */
-export function bank(food, ask) {
-  if (!everyday(food)) return ask(food);
-  putFood(keepFood(food)); toast('Saved to your foods');
-}
 /** Save a food, with the name you'll say for it while cooking. onDish: also offer to put it straight into the dish. */
 export function SaveFood({ food, onSave, onDish, onClose }) {
-  const had = inBank(food), [say, setSay] = useSay(food, !had);
+  const had = inBank(food), [say, setSay, typed] = useSay(food);
   const save = async () => { const f = withSay(food, say); await putFood(f); onSave(f); };
-  const dish = async () => { const f = withSay(food, say); if (f.barcode) await putFood(f); onDish({ ...food, ...f }); };
+  const dish = async () => { const f = withSay(food, say); if (f.barcode || typed.current) await putFood(f); onDish({ ...food, ...f }); };
   return html`<${Sheet} title=${food.name} onClose=${onClose}><p class="soft">${food.noGrams ? 'In one serving' : 'In 100 grams'}</p><${Macros} m=${food} />
-    ${(had || !everyday(food)) && html`<${SayField} value=${say} onChange=${setSay} />`}
-    ${onDish && html`<button class="btn" onClick=${save}><${Icon} n="star" />Just save it</button>`}
+    <${SayField} value=${say} onChange=${setSay} />
+    ${onDish && !had && html`<button class="btn" onClick=${save}><${Icon} n="star" />Just save it</button>`}
     <${SaveBar} onClick=${onDish ? dish : save}>${onDish ? 'Add to this dish' : had ? 'Save' : 'Save to your foods'}</${SaveBar}></${Sheet}>`;
 }
 
@@ -107,7 +109,7 @@ export const MealRow = ({ m, onPick }) => { const x = perServing(m); return html
 export function FoodPicker({ title, onPick, onMeal, onClose, dish, fresh }) {
   const [q, setQ] = useState(''), [sub, setSub] = useState(null), box = useRef(), hits = useFoodSearch(q), back = () => setSub(null);
   const used = f => { onPick(f); toast(`${f.name} added`); setQ(''); back(); }, kept = () => { toast('Saved to your foods'); setQ(''); back(); };
-  const pick = f => !dish ? onPick(f) : inBank(f) ? used(f) : setSub({ save: f });
+  const pick = f => !dish ? onPick(f) : savedFood(f)?.say ? used(savedFood(f)) : setSub({ save: f });
   useEffect(() => { box.current?.focus(); }, []);
   if (sub?.scan) return html`<${ScanSheet} onClose=${back} onFood=${pick} onMissing=${barcode => setSub({ barcode, form: true })} />`;
   if (sub?.save) return html`<${SaveFood} food=${sub.save} onClose=${back} onSave=${kept} onDish=${used} />`;
@@ -129,18 +131,18 @@ export function MealAmount({ meal, verb, onAdd, onClose }) {
 
 /**
  * Pick a food or saved meal, then how much. onItems(items, food) gets ingredients to add.
- * preset: an amount that's already known. cooking: new foods can be named, or saved without going in the dish.
+ * preset: an amount that's already known. cooking: foods can also be saved without going in the dish.
  */
 export function AddIngredient({ title = 'Add an ingredient', verb, preset, cooking, onItems, onClose }) {
   const [at, setAt] = useState(null), back = () => setAt(null);
   if (at?.meal) return html`<${MealAmount} meal=${at.meal} verb=${verb} onClose=${back} onAdd=${n => onItems(scaleItems(at.meal.items, n / at.meal.servings))} />`;
   if (at?.food) {
-    const f = at.food, kept = inBank(f), isNew = !kept && !everyday(f);
-    const add = async (it, say) => { const own = isNew && cooking ? withSay(f, say) : f; if (f.barcode && !kept) await putFood(withSay(f, own.say || '')); onItems([it], own); };
+    const f = at.food, kept = inBank(f);
+    const add = async (it, say) => { if (f.barcode && !inBank(f)) await putFood(withSay(f, say)); onItems([it], withSay(f, say)); };
     const later = async say => { if (!kept) await putFood(withSay(f, say)); toast('Saved to your foods'); onClose(); };
-    return html`<${AmountSheet} food=${f} item=${at.item} verb=${verb} naming=${cooking && isNew} kept=${kept && !at.made} onLater=${cooking && (at.made || !kept) ? later : null} onClose=${back} onSave=${add} />`;
+    return html`<${AmountSheet} food=${f} item=${at.item} verb=${verb} kept=${kept && !at.made} onLater=${cooking && (at.made || !kept) ? later : null} onClose=${back} onSave=${add} />`;
   }
-  const pick = (food, made) => { const item = preset && makeItem(food, preset.amount, preset.unit); if (item && !made && (inBank(food) || everyday(food))) onItems([item], food); else setAt({ food, made, item }); };
+  const pick = (food, made) => { setAt({ food, made, item: preset && makeItem(food, preset.amount, preset.unit) }); };
   return html`<${FoodPicker} title=${title} onPick=${pick} onMeal=${preset ? null : meal => setAt({ meal })} onClose=${onClose} />`;
 }
 export { keepFood };

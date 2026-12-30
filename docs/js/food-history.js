@@ -1,18 +1,27 @@
-// Food history: every logged day, and which daily goals it reached.
-import { html, useState, Icon, Marks, n0, when } from './ui.js';
+// Food history: a month at a time, each day colored by how close it came to the goals.
+import { html, Icon } from './ui.js';
 import { db } from './store.js';
-import { byDay, dayKey, dayStart, goalsOn, score, shiftDay, total } from './nutrition.js';
+import { byDay, dayKey, dayStart, goalsOn, grade, score, shiftDay, total } from './nutrition.js';
+import { Calendar, FoodDay } from './calendar.js';
 
+export const goalsFor = key => goalsOn(db.goalLog, db.goals, key);
+const open = key => key >= dayKey(Date.now());
 /** Which goals a day reached: { p, kcal, open }, or null without goals. */
-export const scoreOn = (key, food) => score(total(food), goalsOn(db.goalLog, db.goals, key), key >= dayKey(Date.now()));
+export const scoreOn = (key, food) => score(total(food), goalsFor(key), open(key));
+export const gradeOn = (key, food) => grade(total(food), goalsFor(key));
 
-export function FoodDays() {
-  const [n, setN] = useState(30), today = dayKey(Date.now()), days = [...byDay(db.eaten)].sort((a, b) => a[0] < b[0] ? 1 : -1).map(([key, food]) => ({ key, sum: total(food), score: scoreOn(key, food) }));
-  if (!days.length) return html`<div class="note"><p>Log what you eat and each day shows up here, with the goals you reached.</p></div>`;
-  const month = days.filter(d => d.key < today && d.key >= shiftDay(today, -30)), hits = k => month.filter(d => d.score?.[k]).length;
-  return html`${!db.goals ? html`<a class="note row" href="#/goals"><span class="t"><b>Set your daily goals</b><span class="s">Then you can see which days reached them</span></span><${Icon} n="right" /></a>`
-    : month.length ? html`<section class="sec"><h2>Last 30 days</h2><div class="stats" style="grid-template-columns:1fr 1fr">${[['p', 'reached your protein goal'], ['kcal', 'within 10% of your calorie goal']].map(([k, t]) => html`<div><b class="num">${hits(k)} of ${month.length}</b><span>days ${t}</span></div>`)}</div></section>` : null}
-    <ul class="list">${days.slice(0, n).map(d => html`<li key=${d.key}><a class="row" href=${`#/meals/${d.key}`}><span class="t"><b>${when(dayStart(d.key))}</b><span class="s num">${n0(d.sum.p)} g protein · ${n0(d.sum.kcal)} cal${d.key === today ? ' so far' : ''}</span><${Marks} score=${d.score} /></span><${Icon} n="right" /></a></li>`)}</ul>
-    ${days.length > n && html`<button class="btn" onClick=${() => setN(n + 60)}>Show earlier days</button>`}
+/** The week around a day, in the same colors. */
+export function FoodWeek({ day, onPick }) {
+  const days = byDay(db.eaten), today = dayKey(Date.now()), first = shiftDay(day, -((new Date(dayStart(day)).getDay() + 6) % 7));
+  return html`<div class="days fdays" role="group" aria-label="This week">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => html`<i>${x}</i>`)}${Array.from({ length: 7 }, (_, i) => { const k = shiftDay(first, i), food = days.get(k), date = new Date(dayStart(k)); return html`<${FoodDay} key=${k} n=${date.getDate()} name=${date.toLocaleDateString('en-US', { weekday: 'long' })} food=${food} grade=${food && gradeOn(k, food)} now=${k === day} future=${k > today} onPick=${() => onPick(k)} />`; })}</div>`;
+}
+
+export function FoodHistory({ entry }) {
+  const today = dayKey(Date.now());
+  if (!db.eaten.length) return html`<div class="note"><p>Log what you eat and each day shows up here, colored by how close you came to your goals.</p></div>`;
+  const month = [...byDay(db.eaten)].filter(([k]) => k < today && k >= shiftDay(today, -30)).map(([k, food]) => scoreOn(k, food)), hits = k => month.filter(s => s?.[k]).length;
+  return html`${!db.goals ? html`<a class="note row" href="#/goals"><span class="t"><b>Set your daily goals</b><span class="s">Then each day gets a color</span></span><${Icon} n="right" /></a>`
+    : month.length ? html`<div class="stats" style="grid-template-columns:1fr 1fr">${[['p', 'days hit protein'], ['kcal', 'days hit calories']].map(([k, t]) => html`<div><b class="num">${hits(k)} of ${month.length}</b><span>${t}<span class="hide"> in the last 30 days</span></span></div>`)}</div>` : null}
+    <${Calendar} foodOnly sessions=${[]} eaten=${db.eaten} scoreOn=${db.goals && scoreOn} gradeOn=${db.goals && gradeOn} goalsFor=${goalsFor} entry=${entry} />
     <a class="btn" href="#/trends">Averages and weight</a>`;
 }
