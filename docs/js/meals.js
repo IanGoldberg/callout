@@ -9,6 +9,7 @@ import { ScanSheet } from './scan.js';
 import { readSentence, SaySheet } from './say.js';
 import { audio } from './runner.js';
 import { scoreOn, FoodWeek, FoodHistory } from './food-history.js';
+import { WorkNote } from './calendar.js';
 import { Chart } from './chart.js';
 import { uid } from './model.js';
 
@@ -36,6 +37,7 @@ export function Meals({ day }) {
     ${db.cook?.items.length ? html`<a class="note row" href="#/cook"><span class="t"><b>Meal in progress</b><span class="s">${db.cook.items.length} ${db.cook.items.length === 1 ? 'ingredient' : 'ingredients'} so far</span></span><${Icon} n="right" /></a>` : null}
     ${items.length ? html`<section class="sec"><ul class="list">${items.map(x => html`<li key=${x.id}><button class="row" onClick=${() => setOpen(x)}><span class="t"><b>${x.name}</b><span class="s num">${time(x.at)} · ${amountText(x)} · ${n0(x.kcal)} cal</span></span><span class="val num" aria-label=${`${n0(x.p)} grams of protein`}>${n0(x.p)} g</span></button></li>`)}</ul><button class="btn plain" onClick=${() => setSave(true)}>Save these as a meal</button></section>`
       : html`<p class="soft" style="text-align:center">Nothing logged ${k === today ? 'yet today' : 'on this day'}.</p>`}
+    <${WorkNote} sessions=${db.sessions} day=${k} />
     <nav class="list" aria-label="More about your food">${[['/trends', 'Averages and weight', 'Your week at a glance'], ['/goals', 'Daily goals', db.goals ? `${n0(db.goals.p)} g protein, ${n0(db.goals.kcal)} cal` : 'Not set']].map(([p, a, b]) => html`<a class="row" href=${`#${p}`}><span class="t"><b>${a}</b><span class="s num">${b}</span></span><${Icon} n="right" /></a>`)}</nav></main>
     ${open && html`<${Entry} x=${open} onClose=${() => setOpen(null)} />`}
     ${save && html`<${Choose} title="Save as a meal" verb="Save meal" named items=${items} onClose=${() => setSave(false)} onDone=${(xs, name) => { putMeal({ id: uid(), name, servings: 1, items: xs.flatMap(x => x.items ? scaleItems(x.items, x.amount) : [plain(x)]) }); setSave(false); toast('Saved to your meals'); }} />`}`;

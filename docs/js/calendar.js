@@ -1,4 +1,4 @@
-// Every workout ever done, month by month, newest first.
+// The two calendars, workouts and food, month by month, newest first.
 import { html, useState, Icon, Marks, Sheet, when } from './ui.js';
 import { lookOf, Glyph, Tile } from './look.js';
 import { dayKey as foodDay, byDay as foodByDay, total, amountText } from './nutrition.js';
@@ -19,7 +19,6 @@ export function months(sessions, now = Date.now(), eaten = [], planOn = null) {
 
 const dateName = d => d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
 const WORD = { hit: 'goal hit', near: 'close', low: 'under', far: 'far under', over: 'over', high: 'far over' };
-const inWords = (t, g) => `${whole(t.p)} grams of protein${g?.p ? `, ${WORD[g.p]}` : ''}, ${whole(t.kcal)} calories${g?.kcal ? `, ${WORD[g.kcal]}` : ''}`;
 /** A day of food: protein on top, calories below, each in the color of how close it came. */
 export function FoodDay({ n, name, food, grade, now, future, onPick }) {
   const cls = `day fday ${now ? 'now' : ''} ${future ? 'later' : ''}`, day = html`<small>${n}<span class="hide">, ${name}</span></small>`;
@@ -29,33 +28,58 @@ export function FoodDay({ n, name, food, grade, now, future, onPick }) {
 }
 const Scale = ({ k, steps }) => html`<span class="scale">${steps.map(x => html`<i class=${`${k} ${x}`}></i>`)}</span>`;
 export const GradeKey = () => html`<div class="gkey"><span>Protein<${Scale} k="p" steps=${['far', 'low', 'near', 'hit']} />goal</span><span>Calories<${Scale} k="kcal" steps=${['far', 'low', 'near', 'hit']} />goal<${Scale} k="kcal" steps=${['over', 'high']} />over</span></div>`;
-function Day({ d, grade, onPick }) {
+function Day({ d, onPick }) {
   const n = d.sessions.length, now = d.today ? 'now' : '';
-  if (!n && !d.food && !d.plan) return html`<span class=${`day ${now} ${d.future ? 'later' : ''}`}>${d.n}</span>`;
-  const looks = d.sessions.map(lookOf), label = `${dateName(d.date)}: ${[...d.sessions.map(s => s.name), ...(d.food ? [grade?.p || grade?.kcal ? inWords(total(d.food), grade) : 'food'] : []), ...(d.plan ? [`${d.plan.name} planned`] : [])].join(', ')}`;
-  return html`<button class=${`day ${n ? `on c${looks[0].color}` : d.plan ? `plan c${lookOf(d.plan).color}` : 'fed'} ${now}`} aria-label=${label} onClick=${() => onPick(d)}><span>${d.n}</span><em>${n > 1 ? html`<b>${`×${n}`}</b>` : n ? html`<${Glyph} n=${looks[0].icon} />` : d.plan ? html`<${Glyph} n=${lookOf(d.plan).icon} />` : null}${d.food && (grade?.p || grade?.kcal ? html`<u class="pips"><i class=${`p ${grade.p}`}></i><i class=${`kcal ${grade.kcal}`}></i></u>` : html`<${Icon} n="fork" />`)}</em></button>`;
+  if (!n && !d.plan) return html`<span class=${`day ${now} ${d.future ? 'later' : ''}`}>${d.n}</span>`;
+  const looks = d.sessions.map(lookOf), label = `${dateName(d.date)}: ${[...d.sessions.map(s => s.name), ...(d.plan ? [`${d.plan.name} planned`] : [])].join(', ')}`;
+  return html`<button class=${`day ${n ? `on c${looks[0].color}` : `plan c${lookOf(d.plan).color}`} ${now}`} aria-label=${label} onClick=${() => onPick(d)}><span>${d.n}</span><em>${n > 1 ? html`<b>${`×${n}`}</b>` : html`<${Glyph} n=${n ? looks[0].icon : lookOf(d.plan).icon} />`}</em></button>`;
 }
 
 const clock = t => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), whole = n => Math.round(n).toLocaleString('en-US');
-/** Everything done and eaten on one day. */
-function DaySheet({ d, score, goals, onMeal, onChange, onClose }) {
-  const t = d.food && total(d.food);
-  return html`<${Sheet} title=${d.future ? d.date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : when(d.date.getTime())} onClose=${onClose}>
+/** A footnote under a workout: what was eaten that day. */
+export function FoodNote({ eaten, day }) {
+  const food = foodByDay(eaten).get(day); if (!food) return null;
+  const t = total(food), names = [...new Set([...food].sort((a, b) => a.at - b.at).map(x => x.name))];
+  return html`<a class="footnote" href=${`#/meals/${day}`}><${Icon} n="fork" /><span class="num"><b>Food that day:</b> ${whole(t.p)} g protein, ${whole(t.kcal)} cal<br />${names.slice(0, 4).join(', ')}${names.length > 4 ? ` and ${names.length - 4} more` : ''}</span></a>`;
+}
+/** A footnote under a day of food: the workouts done that day. */
+export const WorkNote = ({ sessions, day }) => sessions.filter(s => foodDay(s.start) === day).map(s => { const n = s.sets.filter(x => !x.warm).length; return html`<a class="footnote" key=${s.id} href=${`#/log/${s.id}`}><${Glyph} n=${lookOf(s).icon} /><span class="num"><b>Workout that day:</b> ${s.name}<br />${n} ${n === 1 ? 'set' : 'sets'}, ${Math.max(1, Math.round((s.end - s.start) / 6e4))} min</span></a>`; });
+
+const title = d => d.future ? d.date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : when(d.date.getTime());
+function WorkSheet({ d, eaten, onChange, onClose }) {
+  return html`<${Sheet} title=${title(d)} onClose=${onClose}>
     ${d.sessions.length ? html`<section class="sec"><h3>${d.sessions.length === 1 ? 'Workout' : 'Workouts'}</h3><ul class="list">${d.sessions.map(s => html`<li><a class="row" href=${`#/log/${s.id}`}><${Tile} of=${s} /><span class="t"><b>${s.name}</b><span class="s">${clock(s.start)} · ${s.sets.length} ${s.sets.length === 1 ? 'set' : 'sets'}</span></span><${Icon} n="right" /></a></li>`)}</ul></section>` : null}
     ${d.plan && html`<section class="sec"><h3>Planned</h3><ul class="list"><li><a class="row" href=${`#/w/${d.plan.id}`}><${Tile} of=${d.plan} /><span class="t"><b>${d.plan.name}</b></span><${Icon} n="right" /></a></li></ul><button class="btn" onClick=${onChange}>Change this day</button></section>`}
-    ${d.food && html`<section class="sec"><div class="head"><h3>Food</h3><span class="soft num">${whole(t.kcal)} cal · ${whole(t.p)} g protein</span></div><${Marks} score=${score} /><p class="soft num">Carbs ${whole(t.c)}${goals?.c ? ` of ${whole(goals.c)}` : ''} g · Fat ${whole(t.f)}${goals?.f ? ` of ${whole(goals.f)}` : ''} g</p><ul class="list">${[...d.food].sort((a, b) => a.at - b.at).map(x => html`<li key=${x.id}><button class="row" onClick=${() => onMeal(x)}><span class="t"><b>${x.name}</b><span class="s num">${clock(x.at)} · ${amountText(x)} · ${whole(x.kcal)} cal</span></span><${Icon} n="right" /></button></li>`)}</ul><a class="btn" href=${`#/meals/${foodDay(d.date)}`}>Open this day</a></section>`}</${Sheet}>`;
+    <${FoodNote} eaten=${eaten} day=${foodDay(d.date)} /></${Sheet}>`;
+}
+function FoodSheet({ d, sessions, score, goals, onMeal, onClose }) {
+  const t = total(d.food);
+  return html`<${Sheet} title=${title(d)} onClose=${onClose}><section class="sec"><div class="head"><h3>Food</h3><span class="soft num">${whole(t.kcal)} cal · ${whole(t.p)} g protein</span></div><${Marks} score=${score} /><p class="soft num">Carbs ${whole(t.c)}${goals?.c ? ` of ${whole(goals.c)}` : ''} g · Fat ${whole(t.f)}${goals?.f ? ` of ${whole(goals.f)}` : ''} g</p><ul class="list">${[...d.food].sort((a, b) => a.at - b.at).map(x => html`<li key=${x.id}><button class="row" onClick=${() => onMeal(x)}><span class="t"><b>${x.name}</b><span class="s num">${clock(x.at)} · ${amountText(x)} · ${whole(x.kcal)} cal</span></span><${Icon} n="right" /></button></li>`)}</ul></section>
+    <${WorkNote} sessions=${sessions} day=${foodDay(d.date)} /><a class="btn" href=${`#/meals/${foodDay(d.date)}`}>Open this day</a></${Sheet}>`;
 }
 
-/** entry: the panel that shows one meal, passed in so this file stays free of the Food tab. */
-export function Calendar({ sessions, eaten = [], entry, planOn, picker, scoreOn, gradeOn, goalsFor, foodOnly }) {
-  const all = months(sessions, Date.now(), eaten, planOn), [shown, setShown] = useState(12), [pick, setPick] = useState(null), [meal, setMeal] = useState(null), [change, setChange] = useState(false);
-  // Looked up again each time, so an edited or deleted meal shows right away
-  const score = d => d.food && scoreOn ? scoreOn(foodDay(d.date), d.food) : null, grade = d => d.food && gradeOn ? gradeOn(foodDay(d.date), d.food) : null, day = pick && all.flatMap(m => m.days).find(d => +d.date === pick);
+const Month = ({ m, note, food, children }) => html`<section class="month" aria-label=${m.name}><div class="head"><h2>${m.key.startsWith(`${new Date().getFullYear()}-`) ? m.name.split(' ')[0] : m.name}</h2>${note && html`<span class="soft">${note}</span>`}</div>
+  <div class=${`days ${food ? 'fdays' : ''}`}>${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => html`<i>${x}</i>`)}${Array.from({ length: m.blanks }, () => html`<s></s>`)}${children}</div></section>`;
+const find = (all, date) => all.flatMap(m => m.days).find(d => +d.date === date);
+const Earlier = ({ onClick }) => html`<button class="btn" onClick=${onClick}>Show earlier months</button>`;
+
+/** Workouts done and planned. Starts with this month, and last month too while this one is young. */
+export function WorkCalendar({ sessions, eaten, planOn, picker }) {
+  const all = months(sessions, Date.now(), [], planOn), [shown, setShown] = useState(new Date().getDate() < 15 ? 2 : 1), [pick, setPick] = useState(null), [change, setChange] = useState(false), day = pick && find(all, pick);
   const names = new Map(); for (const s of [...sessions].sort((a, b) => b.start - a.start)) { const k = s.workoutId || s.name; names.has(k) ? names.get(k).n++ : names.set(k, { s, n: 1 }); }
-  const key = [...names.values()].sort((a, b) => b.n - a.n);
-  return html`${foodOnly ? gradeOn && html`<${GradeKey} />` : html`<div class="legend">${key.slice(0, 8).map(({ s, n }) => html`<span><${Tile} of=${s} />${s.name}<b class="num">${n}</b></span>`)}${eaten.length ? html`<span><span class="tile none"><${Icon} n="fork" /></span>Food</span>` : null}</div>${gradeOn && eaten.length ? html`<${GradeKey} />` : null}`}
-    ${all.slice(0, shown).map((m, i) => html`<section class="month" key=${m.key} aria-label=${m.name}><div class="head"><h2>${foodOnly && m.key.startsWith(`${new Date().getFullYear()}-`) ? m.name.split(' ')[0] : m.name}</h2>${foodOnly ? null : html`<span class="soft">${m.count ? `${m.count} ${m.count === 1 ? 'workout' : 'workouts'}` : 'No workouts'}</span>`}</div>
-      <div class=${`days ${foodOnly ? 'fdays' : ''}`}><i>M</i><i>T</i><i>W</i><i>T</i><i>F</i><i>S</i><i>S</i>${Array.from({ length: m.blanks }, () => html`<s></s>`)}${m.days.map(d => foodOnly ? html`<${FoodDay} n=${d.n} name=${dateName(d.date)} food=${d.food} grade=${grade(d)} now=${d.today} future=${d.future} onPick=${d.food && (() => setPick(+d.date))} />` : html`<${Day} d=${d} grade=${grade(d)} onPick=${d => setPick(+d.date)} />`)}</div></section>`)}
-    ${all.length > shown && html`<button class="btn" onClick=${() => setShown(shown + 12)}>Show earlier months</button>`}
-    ${change ? html`<${picker} date=${foodDay(day.date)} onClose=${() => setChange(false)} />` : meal ? html`<${entry} x=${meal} onClose=${() => setMeal(null)} />` : day && (day.sessions.length || day.food || day.plan) ? html`<${DaySheet} d=${day} score=${score(day)} goals=${goalsFor?.(foodDay(day.date))} onMeal=${setMeal} onChange=${() => setChange(true)} onClose=${() => setPick(null)} />` : null}`;
+  return html`${names.size ? html`<div class="legend">${[...names.values()].sort((a, b) => b.n - a.n).slice(0, 8).map(({ s, n }) => html`<span><${Tile} of=${s} />${s.name}<b class="num">${n}</b></span>`)}</div>` : null}
+    ${all.slice(0, shown).map(m => html`<${Month} key=${m.key} m=${m} note=${m.count ? `${m.count} ${m.count === 1 ? 'workout' : 'workouts'}` : 'No workouts'}>${m.days.map(d => html`<${Day} d=${d} onPick=${d => setPick(+d.date)} />`)}</${Month}>`)}
+    ${all.length > shown && html`<${Earlier} onClick=${() => setShown(shown + 12)} />`}
+    ${change ? html`<${picker} date=${foodDay(day.date)} onClose=${() => setChange(false)} />` : day && (day.sessions.length || day.plan) ? html`<${WorkSheet} d=${day} eaten=${eaten} onChange=${() => setChange(true)} onClose=${() => setPick(null)} />` : null}`;
+}
+
+/** Food, colored by how close each day came. entry: the panel that shows one meal, passed in so this file stays free of the Food tab. */
+export function FoodCalendar({ sessions, eaten, entry, scoreOn, gradeOn, goalsFor }) {
+  const all = months([], Date.now(), eaten), [shown, setShown] = useState(12), [pick, setPick] = useState(null), [meal, setMeal] = useState(null);
+  // Looked up again each time, so an edited or deleted meal shows right away
+  const day = pick && find(all, pick), of = (f, d) => d.food && f ? f(foodDay(d.date), d.food) : null;
+  return html`${gradeOn && html`<${GradeKey} />`}
+    ${all.slice(0, shown).map(m => html`<${Month} key=${m.key} m=${m} food>${m.days.map(d => html`<${FoodDay} n=${d.n} name=${dateName(d.date)} food=${d.food} grade=${of(gradeOn, d)} now=${d.today} future=${d.future} onPick=${d.food && (() => setPick(+d.date))} />`)}</${Month}>`)}
+    ${all.length > shown && html`<${Earlier} onClick=${() => setShown(shown + 12)} />`}
+    ${meal ? html`<${entry} x=${meal} onClose=${() => setMeal(null)} />` : day?.food ? html`<${FoodSheet} d=${day} sessions=${sessions} score=${of(scoreOn, day)} goals=${goalsFor(foodDay(day.date))} onMeal=${setMeal} onClose=${() => setPick(null)} />` : null}`;
 }

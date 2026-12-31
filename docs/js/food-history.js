@@ -2,7 +2,7 @@
 import { html, Icon } from './ui.js';
 import { db } from './store.js';
 import { byDay, dayKey, dayStart, goalsOn, grade, score, shiftDay, total } from './nutrition.js';
-import { Calendar, FoodDay } from './calendar.js';
+import { FoodCalendar, FoodDay } from './calendar.js';
 
 export const goalsFor = key => goalsOn(db.goalLog, db.goals, key);
 const open = key => key >= dayKey(Date.now());
@@ -22,6 +22,6 @@ export function FoodHistory({ entry }) {
   const month = [...byDay(db.eaten)].filter(([k]) => k < today && k >= shiftDay(today, -30)).map(([k, food]) => scoreOn(k, food)), hits = k => month.filter(s => s?.[k]).length;
   return html`${!db.goals ? html`<a class="note row" href="#/goals"><span class="t"><b>Set your daily goals</b><span class="s">Then each day gets a color</span></span><${Icon} n="right" /></a>`
     : month.length ? html`<div class="stats" style="grid-template-columns:1fr 1fr">${[['p', 'days hit protein'], ['kcal', 'days hit calories']].map(([k, t]) => html`<div><b class="num">${hits(k)} of ${month.length}</b><span>${t}<span class="hide"> in the last 30 days</span></span></div>`)}</div>` : null}
-    <${Calendar} foodOnly sessions=${[]} eaten=${db.eaten} scoreOn=${db.goals && scoreOn} gradeOn=${db.goals && gradeOn} goalsFor=${goalsFor} entry=${entry} />
+    <${FoodCalendar} sessions=${db.sessions} eaten=${db.eaten} scoreOn=${db.goals && scoreOn} gradeOn=${db.goals && gradeOn} goalsFor=${goalsFor} entry=${entry} />
     <a class="btn" href="#/trends">Averages and weight</a>`;
 }
