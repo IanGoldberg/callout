@@ -13,7 +13,7 @@ const Up = ({ to = '/saved', label = 'Back', onClick, children }) => html`<div c
 export const FoodTabs = ({ at }) => html`<${Seg} label="Show" value=${at} onChange=${v => go(v === 'today' ? '/meals' : `/${v}`)} options=${[['today', 'Today'], ['saved', 'Saved'], ['days', 'History']]} />`;
 /** Food added to an earlier day lands at noon, today's at the current time. */
 export const stamp = day => day === dayKey(Date.now()) ? Date.now() : dayStart(day) + 12 * 36e5;
-export const logMeal = (m, day, servings = 1) => eat([{ name: m.name, amount: servings, unit: 'serving', grams: m.items.reduce((a, x) => a + x.grams, 0) / m.servings * servings, ...scale(perServing(m), servings), mealId: m.id, items: scaleItems(m.items, 1 / m.servings) }], stamp(day));
+export const logMeal = (m, day, servings = 1) => eat([{ name: m.name, amount: servings, unit: 'serving', grams: m.items.reduce((a, x) => a + x.grams, 0) / m.servings * servings, ...scale(perServing(m), servings), mealId: m.id, made: m.servings, items: scaleItems(m.items, 1 / m.servings) }], stamp(day));
 const byName = (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
 const has = (text, q) => q.toLowerCase().split(/\s+/).every(w => text.toLowerCase().includes(w));
 

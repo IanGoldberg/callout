@@ -10,6 +10,7 @@ import { readSentence, SaySheet } from './say.js';
 import { audio } from './runner.js';
 import { scoreOn, FoodWeek, FoodHistory } from './food-history.js';
 import { WorkNote } from './calendar.js';
+import { cookEntry } from './cook.js';
 import { Chart } from './chart.js';
 import { uid } from './model.js';
 
@@ -58,9 +59,10 @@ export function Entry({ x, onClose }) {
   const edit = (i, it) => { setItems(l => l.map((y, j) => j === i ? it : y).filter(Boolean)); setOpen(null); }, changed = items !== x.items, i = open !== null && items[open], m = changed ? scale(total(items), n) : scale(x, n / x.amount);
   if (i?.food) return html`<${AmountSheet} food=${i.food} item=${i} verb="Done" onClose=${() => setOpen(null)} onSave=${it => edit(open, it)} onDelete=${() => edit(open, null)} />`;
   if (add) return html`<${AddIngredient} verb="Add to this meal" onClose=${() => setAdd(false)} onItems=${more => { setItems(l => [...l, ...more]); setAdd(false); }} />`;
+  const cook = () => { if (db.cook?.items.length) { toast('Finish the meal in progress first'); return go('/cook'); } onClose(); cookEntry({ ...x, amount: n, items, at: day === from ? x.at : at }); };
   const save = () => items && !items.length ? toast('Add a food, or delete the meal') : done({ ...m, amount: n, items, grams: changed ? items.reduce((a, y) => a + y.grams, 0) * n : x.grams * n / x.amount });
   return html`<${Sheet} title=${x.name} onClose=${onClose}><${Stepper} label="Servings" decimal step=${0.5} min=${0.25} max=${50} value=${n} onChange=${setN} /><${Macros} m=${m} /><${DayField} value=${day} onChange=${setDay} />
-    ${items ? html`<section class="sec"><h3>In one serving</h3><ul class="list">${items.map((y, j) => html`<li><button class="row" onClick=${() => y.food ? setOpen(j) : edit(j, null)}><span class="t"><b>${y.name}</b><span class="s num">${amountText(y)}</span></span><span class="num soft">${n0(y.kcal)} cal</span><${Icon} n=${y.food ? 'right' : 'x'} /></button></li>`)}</ul><button class="btn" onClick=${() => setAdd(true)}><${Icon} n="plus" />Add an ingredient</button>${changed && html`<p class="soft small">Only this entry changes. The saved meal stays the same.</p>`}</section>` : null}
+    ${items ? html`<section class="sec"><h3>In one serving</h3><ul class="list">${items.map((y, j) => html`<li><button class="row" onClick=${() => y.food ? setOpen(j) : edit(j, null)}><span class="t"><b>${y.name}</b><span class="s num">${amountText(y)}</span></span><span class="num soft">${n0(y.kcal)} cal</span><${Icon} n=${y.food ? 'right' : 'x'} /></button></li>`)}</ul><h3>Add more</h3><div class="two"><button class="btn" onClick=${() => setAdd(true)}><${Icon} n="plus" />Pick a food</button><button class="btn" onClick=${cook}><${Icon} n="mic" />Cook mode</button></div>${changed && html`<p class="soft small">Only this entry changes. The saved meal stays the same.</p>`}</section>` : null}
     <button class="btn plain bad" onClick=${del}>Delete</button><${SaveBar} onClick=${save}>Save</${SaveBar}></${Sheet}>`;
 }
 

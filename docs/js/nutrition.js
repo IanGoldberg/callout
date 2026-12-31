@@ -123,7 +123,7 @@ export function cleanFood(f) {
 export function cleanItem(x, inner) {
   if (!x || !str(x.name, 90)) return null;
   const food = cleanFood(x.food);
-  return { name: str(x.name, 90), amount: num(x.amount, 20000) || 1, unit: str(x.unit, 40) || 'serving', grams: num(x.grams, 100000), kcal: num(x.kcal, 50000), p: num(x.p, 5000), c: num(x.c, 5000), f: num(x.f, 5000), ...(food ? { food } : {}), ...(!inner && Array.isArray(x.items) ? { items: x.items.slice(0, 80).map(i => cleanItem(i, true)).filter(Boolean) } : {}), ...(str(x.mealId, 40) ? { mealId: str(x.mealId, 40) } : {}) };
+  return { name: str(x.name, 90), amount: num(x.amount, 20000) || 1, unit: str(x.unit, 40) || 'serving', grams: num(x.grams, 100000), kcal: num(x.kcal, 50000), p: num(x.p, 5000), c: num(x.c, 5000), f: num(x.f, 5000), ...(food ? { food } : {}), ...(!inner && Array.isArray(x.items) ? { items: x.items.slice(0, 80).map(i => cleanItem(i, true)).filter(Boolean) } : {}), ...(str(x.mealId, 40) ? { mealId: str(x.mealId, 40) } : {}), ...(num(x.made, 100) ? { made: num(x.made, 100) } : {}) };
 }
 export function cleanMeal(m) {
   const items = Array.isArray(m?.items) ? m.items.slice(0, 80).map(x => cleanItem(x, true)).filter(Boolean) : [];
